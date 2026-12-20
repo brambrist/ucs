@@ -1,0 +1,105 @@
+# UCS · Unified Configuration Service
+
+UCS gives each application a versioned YAML configuration selected by application, zone (DC), and host. Go applications can embed a reader. The stand-alone design gives other applications the same resolved values through a localhost REST API or an atomically updated file.
+
+**Project status.** The Go reader contract, retry policy, property resolver, startup cache primitives, and structured logger have unit tests. The MongoDB adapter, live subscriptions, server, agent, and DevOps CLI are planned milestones. [Implementation sequence](specs/001-unified-config/tasks.md)
+
+## Run the project checks
+
+From the repository root, with Go 1.22 or later, run the following commands. The unit suite runs locally without a MongoDB cluster.
+
+```sh
+go test ./...
+go test -race ./...
+go vet ./...
+```
+
+## How a server inherits configuration
+
+Each YAML source document defines typed keys, required defaults, optional descriptions, and overrides. Resolution applies defaults, then global, zone, and host overrides. Each supplied leaf replaces the previous value. Omitted properties inherit, including siblings inside the same object. Explicit values such as zero and false are preserved.
+
+The checkout example produces these effective values. A host selector always includes its zone. [Complete source YAML](specs/001-unified-config/examples/checkout.yaml) · [Resolved worker file](specs/001-unified-config/examples/worker-01.resolved.yaml)
+
+| Selector | http.timeoutMs | http.retries | features.coupons |
+| --- | ---: | ---: | --- |
+| checkout | 1000 | 1 | true |
+| checkout / dc1 | 750 | 3 | true |
+| checkout / dc1 / worker-01 | 500 | 3 | true |
+
+Updating the DC retry count changes the value inherited by worker-01 while preserving its host-specific timeout.
+
+## Read from Go
+
+Import `feanor/ucs`. The following application function accepts a reader supplied by the caller. It returns a snapshot containing the application revision and caller-owned YAML bytes. The retry policy defaults to three attempts, 600 ms per attempt, and two seconds overall. An earlier caller deadline takes precedence. [Reader contract](client.go) · [Read policy](read_policy.go)
+
+```go
+package checkout
+
+import (
+    "context"
+
+    "feanor/ucs"
+)
+
+func ReadWorkerConfig(ctx context.Context, source ucs.Reader) (ucs.Snapshot, error) {
+    reader, err := ucs.WithReadPolicy(source, ucs.DefaultReadPolicy())
+    if err != nil {
+        return ucs.Snapshot{}, err
+    }
+    return reader.Resolve(ctx, ucs.Selector{
+        Application: "checkout",
+        Zone:        "dc1",
+        Host:        "worker-01",
+    })
+}
+```
+
+In a long-running application, construct the wrapped reader once and reuse it across calls. Embedded startup is specified to warm only the requested selector, including its inherited values.
+
+## Stand-alone usage (planned)
+
+The UCS agent runs alongside the consuming application and fetches its resolved YAML. In HTTP mode, start the agent against the zone service, then query it from another terminal. Each request supplies its own selector.
+
+```sh
+ucsd agent --upstream https://ucs.dc1.example --listen 127.0.0.1:8080
+```
+
+```sh
+curl --fail 'http://127.0.0.1:8080/v1/config/checkout?zone=dc1&host=worker-01'
+```
+
+For an application that reads a YAML file, give the selector and output path to the agent at startup. The agent replaces the file atomically and preserves the last complete file on transient failures.
+
+```sh
+ucsd agent --upstream https://ucs.dc1.example \
+  --application checkout --zone dc1 --host worker-01 \
+  --output /run/checkout/config.yaml
+```
+
+## Administration and backups (planned)
+
+DevOps operators use `ucsctl` against the authenticated administrative API. Create an application from its source YAML, download it for editing, and upload the change using the current head ETag. The sample update assumes the observed ETag was `"r12"`. A concurrent write causes the update to fail its precondition.
+
+```sh
+ucsctl upload specs/001-unified-config/examples/checkout.yaml --create
+ucsctl download checkout --out checkout.yaml
+ucsctl upload checkout.yaml --if-match '"r12"'
+ucsctl download checkout --revision 10 --out previous.yaml
+ucsctl backup --out ucs-backup.tar
+```
+
+To recover into an empty destination namespace, use `ucsctl restore --from ucs-backup.tar`. The design retains the most recent 20 revisions per application by default. REST CRUD and CLI operations enforce business/system option permissions and zone/host scope grants. [REST endpoints, permissions, and CLI contract](specs/001-unified-config/interfaces.md)
+
+## Deployment and cache behavior
+
+The deployment design uses an active-active UCS tier with at least three ready instances per zone and a MongoDB replica set. Each stand-alone server warms all live configurations and catches up on changes received during loading before becoming ready. After startup, cache misses load on demand and MongoDB change streams propagate updates. The capacity target is 10,000 aggregate configuration reads per second. [Example cluster topology](deploy/topology.yaml) · [Storage, failover, caching, and logging](specs/001-unified-config/design.md)
+
+## Repository guide
+
+| Path | Contents |
+| --- | --- |
+| Module root | Public Go types, read policy, and their tests |
+| [internal](internal) | Resolver, cache, logging, and packages reserved for MongoDB, administration, and the agent |
+| [cmd/ucsd](cmd/ucsd/README.md) and [cmd/ucsctl](cmd/ucsctl/README.md) | Planned command entry points |
+| [Behavioral specification](specs/001-unified-config/spec.md) | YAML model, inheritance, revision retention, and consistency |
+| [Acceptance scenarios](specs/001-unified-config/acceptance.md) | Correctness, failover, and load-test criteria |

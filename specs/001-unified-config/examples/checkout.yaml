@@ -1,0 +1,35 @@
+apiVersion: ucs/v1
+application: checkout
+schema:
+  http:
+    type: object
+    description: Settings for outgoing requests
+    default: {timeoutMs: 1000, retries: 1}
+    properties:
+      retries:
+        type: integer
+        class: system
+        default: 1
+      timeoutMs:
+        type: integer
+        class: system
+        description: Request deadline in milliseconds
+        default: 1000
+  features:
+    type: object
+    default: {coupons: false}
+    properties:
+      coupons:
+        type: boolean
+        class: business
+        default: false
+overrides:
+  global:
+    features: {coupons: true}
+  zones:
+    dc1:
+      http: {timeoutMs: 750, retries: 3}
+  hosts:
+    dc1:
+      worker-01:
+        http: {timeoutMs: 500}

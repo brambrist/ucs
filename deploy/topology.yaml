@@ -1,0 +1,17 @@
+# Design input for a deployment renderer. Zone names are examples.
+zones:
+  - name: dc1
+    minReadyServers: 3
+  - name: dc2
+    minReadyServers: 3
+placement:
+  spreadBy: node
+  routing: prefer-local-zone
+
+# Example replica-set seed list. Supply credentials through the runtime identity configuration.
+mongodb:
+  uri: "mongodb://mongo-1.example,mongo-2.example,mongo-3.example/ucs?replicaSet=ucs-rs"
+readPolicy:
+  timeout: 2s
+  attemptTimeout: 600ms
+  maxAttempts: 3

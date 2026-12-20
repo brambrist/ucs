@@ -1,0 +1,5 @@
+http:
+  timeoutMs: 500
+  retries: 3
+features:
+  coupons: true
