@@ -2,7 +2,7 @@
 
 UCS gives each application a versioned YAML configuration selected by application, zone (DC), and host. Go applications can embed a reader. The stand-alone design gives other applications the same resolved values through a localhost REST API or an atomically updated file.
 
-**Project status.** The Go reader contract, retry policy, property resolver, startup cache primitives, and structured logger have unit tests. The MongoDB adapter, live subscriptions, server, agent, and DevOps CLI are planned milestones. [Implementation sequence](specs/001-unified-config/tasks.md)
+**Project status.** The Go reader contract, YAML source reader, retry policy, property resolver, startup cache primitives, and structured logger have unit tests. The MongoDB adapter, live subscriptions, server, agent, and DevOps CLI are planned milestones. [Implementation sequence](specs/001-unified-config/tasks.md)
 
 ## Run the project checks
 
@@ -30,7 +30,9 @@ Updating the DC retry count changes the value inherited by worker-01 while prese
 
 ## Read from Go
 
-Import `feanor/ucs`. The following application function accepts a reader supplied by the caller. It returns a snapshot containing the application revision and caller-owned YAML bytes. The retry policy defaults to three attempts, 600 ms per attempt, and two seconds overall. An earlier caller deadline takes precedence. [Reader contract](client.go) · [Read policy](read_policy.go)
+For a local source document, read the YAML bytes and pass them to `source.Parse(data, revision)` from `feanor/ucs/source`. It validates all scopes and returns an immutable `ucs.Reader`. Supply the revision associated with those bytes. The checkout fixture can be exercised with `go test ./source -run TestCheckout -v`. [Source reader](source/source.go)
+
+The following application function accepts a reader supplied by the caller. It returns a snapshot containing the application revision and caller-owned YAML bytes. The retry policy defaults to three attempts, 600 ms per attempt, and two seconds overall. An earlier caller deadline takes precedence. [Reader contract](client.go) · [Read policy](read_policy.go)
 
 ```go
 package checkout

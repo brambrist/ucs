@@ -1,0 +1,214 @@
+package mongo
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"time"
+
+	"feanor/ucs/source"
+)
+
+var (
+	ErrConflict            = errors.New("revision precondition failed")
+	ErrMissing             = errors.New("configuration or revision does not exist")
+	ErrTombstone           = errors.New("cannot roll back to a tombstone")
+	ErrCommitIndeterminate = errors.New("MongoDB commit outcome is unconfirmed")
+)
+
+// Head is retained through deletion. Number zero represents an application never created.
+type Head struct {
+	Number  int64
+	Deleted bool
+}
+
+type Revision struct {
+	Application  string
+	Number       int64
+	Deleted      bool
+	YAML         []byte
+	Actor        string
+	Operation    string
+	CreatedAt    time.Time
+	RollbackFrom int64
+}
+
+// Transaction is bound to a single database snapshot and its session context.
+// Head returns the zero head for a never-created application. Revision returns
+// ErrMissing for a missing or pruned version. AdvanceHead uses a revision
+// precondition, including insert-if-absent when expected is zero.
+type Transaction interface {
+	Head(application string) (Head, error)
+	Revision(application string, number int64) (Revision, error)
+	AdvanceHead(application string, expected int64, next Head) error
+	InsertRevision(Revision) error
+	PruneThrough(application string, number int64) error
+}
+
+// Transactions runs the callback in a snapshot transaction. The adapter may
+// replay the callback on a transient transaction error. It must retry ambiguous
+// commits on the same transaction and return nil only after confirmed commit.
+type Transactions interface {
+	WithinTransaction(context.Context, func(Transaction) error) error
+}
+
+type Repository struct {
+	db      Transactions
+	keep    int64
+	timeout time.Duration
+}
+
+func NewRepository(db Transactions, retention int64, timeout time.Duration) (*Repository, error) {
+	if db == nil || retention < 1 || timeout <= 0 {
+		return nil, errors.New("transactions, positive retention and a timeout are required")
+	}
+	return &Repository{db: db, keep: retention, timeout: timeout}, nil
+}
+
+type Operation string
+
+const (
+	Create   Operation = "create"
+	Update   Operation = "update"
+	Delete   Operation = "delete"
+	Rollback Operation = "rollback"
+)
+
+type Mutation struct {
+	Application, Actor string
+	Operation          Operation
+	Expected           int64  // Create uses zero (absence of a live head).
+	YAML               []byte // Create and Update only.
+	Target             int64  // Rollback only.
+}
+
+func (m Mutation) validate() error {
+	if m.Application == "" || m.Actor == "" {
+		return errors.New("application and actor are required")
+	}
+	if (m.Operation == Create && m.Expected != 0) || (m.Operation != Create && m.Expected < 1) {
+		return errors.New("invalid revision precondition")
+	}
+	if (m.Operation == Rollback && m.Target < 1) || (m.Operation != Rollback && m.Target != 0) {
+		return errors.New("invalid rollback target")
+	}
+	switch m.Operation {
+	case Create, Update:
+		src, err := source.Parse(m.YAML, 0)
+		if err != nil {
+			return err
+		}
+		if src.Application() != m.Application {
+			return errors.New("source application differs from mutation application")
+		}
+	case Delete, Rollback:
+		if len(m.YAML) != 0 {
+			return errors.New("unexpected source document")
+		}
+	default:
+		return fmt.Errorf("unknown operation %q", m.Operation)
+	}
+	return nil
+}
+
+// Publish validates before opening a transaction. Its result is zero on every
+// error, including an unconfirmed commit. Rollback copies a retained version
+// into a new revision and preserves the actor and target of the rollback.
+func (r *Repository) Publish(ctx context.Context, m Mutation) (int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if err := m.validate(); err != nil {
+		return 0, err
+	}
+	at := time.Now().UTC()
+	var number int64
+	err := r.db.WithinTransaction(ctx, func(tx Transaction) error {
+		head, err := tx.Head(m.Application)
+		if err != nil {
+			return err
+		}
+		if m.Operation == Create {
+			if head.Number != 0 && !head.Deleted {
+				return ErrConflict
+			}
+		} else if head.Deleted || head.Number != m.Expected {
+			return ErrConflict
+		}
+		if head.Number == math.MaxInt64 {
+			return errors.New("revision numbers exhausted")
+		}
+		next := Revision{Application: m.Application, Number: head.Number + 1, Deleted: m.Operation == Delete, YAML: m.YAML, Actor: m.Actor, Operation: string(m.Operation), CreatedAt: at, RollbackFrom: m.Target}
+		if m.Operation == Rollback {
+			prev, err := tx.Revision(m.Application, m.Target)
+			if err != nil {
+				return err
+			}
+			if prev.Deleted {
+				return ErrTombstone
+			}
+			next.YAML = prev.YAML
+		}
+		if err := tx.AdvanceHead(m.Application, head.Number, Head{Number: next.Number, Deleted: next.Deleted}); err != nil {
+			return err
+		}
+		if err := tx.InsertRevision(next); err != nil {
+			return err
+		}
+		if cutoff := next.Number - r.keep; cutoff > 0 {
+			if err := tx.PruneThrough(m.Application, cutoff); err != nil {
+				return err
+			}
+		}
+		number = next.Number
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return number, nil
+}
+
+// Current reads the head and its source from the same snapshot.
+func (r *Repository) Current(ctx context.Context, app string) (Revision, error) {
+	return r.read(ctx, app, 0)
+}
+
+// Version includes retained tombstones and returns ErrMissing for pruned versions.
+func (r *Repository) Version(ctx context.Context, app string, number int64) (Revision, error) {
+	if number < 1 {
+		return Revision{}, ErrMissing
+	}
+	return r.read(ctx, app, number)
+}
+
+func (r *Repository) read(ctx context.Context, app string, number int64) (Revision, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
+	var result Revision
+	err := r.db.WithinTransaction(ctx, func(tx Transaction) error {
+		target := number
+		if target == 0 {
+			h, err := tx.Head(app)
+			if err != nil {
+				return err
+			}
+			if h.Number == 0 || h.Deleted {
+				return ErrMissing
+			}
+			target = h.Number
+		}
+		v, err := tx.Revision(app, target)
+		if err == nil {
+			result = v
+		}
+		return err
+	})
+	if err != nil {
+		return Revision{}, err
+	}
+	return result, nil
+}

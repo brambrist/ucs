@@ -1,15 +1,21 @@
 # Implementation sequence
 
-Start with one working path from source YAML to a resolved Go snapshot. The current resolver accepts normalized Go values. The public reader types, retry wrapper, structured logger, and warmup staging functions exist and have unit tests. Parsing, a concrete reader, live cache maintenance, MongoDB access, and command entry points are still open.
+The YAML source reader now resolves a complete source document into a Go snapshot. The public reader types, retry wrapper, structured logger, and warmup staging functions also have unit tests. Versioned storage is in progress.
 
-## Next change: resolve the checkout fixture from YAML
+## Completed: resolve the checkout fixture from YAML
 
-- [ ] Decode one source document using the [v1 schema rules](spec.md). Validate defaults and override types, reject duplicate keys and unknown fields, and retain descriptions in the source representation.
-- [ ] Convert the validated source to the existing resolver input. Resolve a selector and encode the resulting values as YAML for a snapshot using the supplied application revision.
-- [ ] Add table-driven tests that read the [checkout source](examples/checkout.yaml) from disk. Compare parsed output for global, DC, known host and unknown host selectors. Include explicit zero/false, missing defaults, and invalid input.
-- [ ] Demonstrate that worker-01 receives its own 500 ms timeout and inherits three retries from dc1. Change only the DC retry count in the test input and verify the host inherits the change. Compare against the [expected host file](examples/worker-01.resolved.yaml) before the change.
+- [x] Decode one source document using the [v1 schema rules](spec.md). Validate defaults and override types, reject duplicate keys and unknown fields, and retain descriptions in the source representation.
+- [x] Convert the validated source to the existing resolver input. Resolve a selector and encode the resulting values as YAML for a snapshot using the supplied application revision.
+- [x] Add table-driven tests that read the [checkout source](examples/checkout.yaml) from disk. Compare parsed output for global, DC, known host and unknown host selectors. Include explicit zero/false, missing defaults, and invalid input.
+- [x] Demonstrate that worker-01 receives its own 500 ms timeout and inherits three retries from dc1. Change only the DC retry count in the test input and verify the host inherits the change. Compare against the [expected host file](examples/worker-01.resolved.yaml) before the change.
 
-This change is complete when the fixture and validation tests pass under `go test -race ./...` without MongoDB. Publication-time rejection and revision checks follow in the storage milestone.
+The fixture and validation tests pass under `go test -race ./...` without MongoDB. Publication-time rejection and revision checks follow in the storage milestone.
+
+## Versioned storage progress
+
+The [repository](../../internal/store/mongo/repository.go) validates mutations and publishes revision, head, audit metadata and pruning operations through a transaction interface. Unit tests exercise create/update races, deletion and recreation, rollback, retention, validation failure, transaction abort and a lost commit acknowledgement using a test double.
+
+The [single-member replica-set fixture](../../internal/store/mongo/compose.test.yaml) is for transaction integration testing. From the repository root, run `docker compose -f internal/store/mongo/compose.test.yaml up -d --wait` to start it and `docker compose -f internal/store/mongo/compose.test.yaml down` to remove it. The [Go driver adapter](../../internal/store/mongo/driver/adapter.go) creates the collections and unique revision index, binds operations to a snapshot transaction, and retries an unknown commit on the same session. Run `go mod tidy` to resolve the driver dependencies, then run `UCS_TEST_MONGO_URI='mongodb://localhost:27018/?replicaSet=ucs-test' UCS_TEST_MONGO_FAILPOINTS=1 go test -race -v ./internal/store/mongo/driver` against the disposable fixture. Live verification is pending. Multi-member primary election remains part of A11.
 
 ## Subsequent milestones
 

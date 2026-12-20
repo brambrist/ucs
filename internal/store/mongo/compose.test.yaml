@@ -1,0 +1,27 @@
+# Disposable single-primary fixture for transaction integration tests.
+services:
+  mongo:
+    image: mongo:8.0
+    command: ["mongod", "--replSet", "ucs-test", "--bind_ip_all", "--port", "27018", "--setParameter", "enableTestCommands=1"]
+    ports:
+      - "127.0.0.1:27018:27018"
+    tmpfs:
+      - /data/db
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --port
+        - "27018"
+        - --eval
+        - >-
+          const h = db.hello();
+          if (!h.setName) {
+            const r = db.adminCommand({replSetInitiate: {_id: "ucs-test", members: [{_id: 0, host: "localhost:27018"}]}});
+            if (!r.ok && r.codeName !== "AlreadyInitialized") quit(1);
+          }
+          quit(db.hello().isWritablePrimary ? 0 : 1);
+      interval: 2s
+      timeout: 5s
+      retries: 30

@@ -1,0 +1,148 @@
+// Package driver binds the UCS revision repository to a MongoDB replica set.
+package driver
+
+import (
+	"context"
+	"errors"
+
+	store "feanor/ucs/internal/store/mongo"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/mongo/readconcern"
+	"go.mongodb.org/mongo-driver/v2/mongo/readpref"
+	"go.mongodb.org/mongo-driver/v2/mongo/writeconcern"
+)
+
+type Adapter struct {
+	db               *mongo.Database
+	heads, revisions *mongo.Collection
+}
+
+// New uses the caller's client and connection pool. Setup is a separate
+// administrative step so read-only clients need no DDL permissions.
+func New(db *mongo.Database) *Adapter {
+	return &Adapter{db: db, heads: db.Collection("heads"), revisions: db.Collection("revisions")}
+}
+
+func (a *Adapter) Setup(ctx context.Context) error {
+	for _, name := range []string{a.heads.Name(), a.revisions.Name()} {
+		err := a.db.CreateCollection(ctx, name)
+		var server mongo.ServerError
+		if err != nil && !(errors.As(err, &server) && server.HasErrorCode(48)) {
+			return err
+		}
+	}
+	_, err := a.revisions.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys:    bson.D{{Key: "application", Value: 1}, {Key: "number", Value: 1}},
+		Options: options.Index().SetUnique(true),
+	})
+	return err
+}
+
+type transaction struct {
+	*Adapter
+	ctx context.Context
+}
+
+func (a *Adapter) WithinTransaction(ctx context.Context, fn func(store.Transaction) error) error {
+	if _, ok := ctx.Deadline(); !ok {
+		return errors.New("MongoDB transaction requires a deadline")
+	}
+	s, err := a.db.Client().StartSession()
+	if err != nil {
+		return err
+	}
+	defer s.EndSession(ctx)
+	ctx = mongo.NewSessionContext(ctx, s)
+	opts := options.Transaction().SetReadPreference(readpref.Primary()).SetReadConcern(readconcern.Snapshot()).SetWriteConcern(writeconcern.Majority())
+	for ctx.Err() == nil {
+		if err := s.StartTransaction(opts); err != nil {
+			return err
+		}
+		if err := fn(&transaction{a, ctx}); err != nil {
+			_ = s.AbortTransaction(ctx)
+			if hasLabel(err, "TransientTransactionError") {
+				continue
+			}
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			_ = s.AbortTransaction(ctx)
+			return err
+		}
+		// An unknown commit outcome retries only CommitTransaction on this
+		// session. Never replay the mutation until the server confirms abort.
+		for {
+			err := s.CommitTransaction(ctx)
+			if err == nil {
+				return nil
+			}
+			if ctx.Err() != nil {
+				return errors.Join(store.ErrCommitIndeterminate, ctx.Err(), err)
+			}
+			if hasLabel(err, "UnknownTransactionCommitResult") {
+				continue
+			}
+			if hasLabel(err, "TransientTransactionError") {
+				break
+			}
+			if mongo.IsNetworkError(err) || mongo.IsTimeout(err) {
+				return errors.Join(store.ErrCommitIndeterminate, err)
+			}
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
+func hasLabel(err error, label string) bool {
+	var server interface{ HasErrorLabel(string) bool }
+	return errors.As(err, &server) && server.HasErrorLabel(label)
+}
+
+func (t *transaction) Head(app string) (store.Head, error) {
+	var h store.Head
+	err := t.heads.FindOne(t.ctx, bson.M{"_id": app}).Decode(&h)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return store.Head{}, nil
+	}
+	return h, err
+}
+
+func (t *transaction) Revision(app string, number int64) (store.Revision, error) {
+	var v store.Revision
+	err := t.revisions.FindOne(t.ctx, bson.M{"application": app, "number": number}).Decode(&v)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return store.Revision{}, store.ErrMissing
+	}
+	return v, err
+}
+
+func (t *transaction) AdvanceHead(app string, expected int64, next store.Head) error {
+	if expected == 0 {
+		_, err := t.heads.InsertOne(t.ctx, bson.M{"_id": app, "number": next.Number, "deleted": next.Deleted})
+		if mongo.IsDuplicateKeyError(err) {
+			return store.ErrConflict
+		}
+		return err
+	}
+	result, err := t.heads.UpdateOne(t.ctx, bson.M{"_id": app, "number": expected}, bson.M{"$set": next})
+	if err != nil {
+		return err
+	}
+	if result.MatchedCount != 1 {
+		return store.ErrConflict
+	}
+	return nil
+}
+
+func (t *transaction) InsertRevision(v store.Revision) error {
+	_, err := t.revisions.InsertOne(t.ctx, v)
+	return err
+}
+
+func (t *transaction) PruneThrough(app string, number int64) error {
+	_, err := t.revisions.DeleteMany(t.ctx, bson.M{"application": app, "number": bson.M{"$lte": number}})
+	return err
+}
