@@ -2,10 +2,12 @@ package mongo
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"maps"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -21,6 +23,8 @@ type snapshot struct {
 	failPrune error
 }
 
+func (s *snapshot) LockNamespace() error { return nil }
+
 func (s *snapshot) Head(app string) (Head, error) { return s.heads[app], nil }
 func (s *snapshot) Revision(app string, n int64) (Revision, error) {
 	v, ok := s.revisions[revisionKey{app, n}]
@@ -29,6 +33,16 @@ func (s *snapshot) Revision(app string, n int64) (Revision, error) {
 	}
 	v.YAML = bytes.Clone(v.YAML)
 	return v, nil
+}
+func (s *snapshot) ListRevisions(app string) ([]RevisionMetadata, error) {
+	var versions []RevisionMetadata
+	for key, revision := range s.revisions {
+		if key.app == app {
+			versions = append(versions, revision.Metadata())
+		}
+	}
+	slices.SortFunc(versions, func(a, b RevisionMetadata) int { return cmp.Compare(b.Number, a.Number) })
+	return versions, nil
 }
 func (s *snapshot) AdvanceHead(app string, expected int64, next Head) error {
 	if s.heads[app].Number != expected {

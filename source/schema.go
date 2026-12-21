@@ -24,6 +24,7 @@ func object(v any, path string, allowed ...string) (map[string]any, error) {
 
 type field struct {
 	kind     string
+	class    string
 	item     string
 	children map[string]field
 }
@@ -80,7 +81,8 @@ func parseField(v any, path string) (field, any, error) {
 		if _, ok := m["properties"]; ok {
 			return f, nil, fmt.Errorf("%s: properties requires object", path)
 		}
-		if m["class"] != "system" && m["class"] != "business" {
+		f.class, _ = m["class"].(string)
+		if f.class != "system" && f.class != "business" {
 			return f, nil, fmt.Errorf("%s: expected system or business class", path)
 		}
 		if kind == "array" {

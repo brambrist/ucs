@@ -34,13 +34,28 @@ type Revision struct {
 	RollbackFrom int64
 }
 
+// RevisionMetadata describes a retained revision without its source document.
+type RevisionMetadata struct {
+	Number    int64     `json:"revision"`
+	Deleted   bool      `json:"deleted"`
+	Actor     string    `json:"actor"`
+	Operation string    `json:"operation"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+func (v Revision) Metadata() RevisionMetadata {
+	return RevisionMetadata{Number: v.Number, Deleted: v.Deleted, Actor: v.Actor, Operation: v.Operation, CreatedAt: v.CreatedAt}
+}
+
 // Transaction is bound to a single database snapshot and its session context.
 // Head returns the zero head for a never-created application. Revision returns
 // ErrMissing for a missing or pruned version. AdvanceHead uses a revision
 // precondition, including insert-if-absent when expected is zero.
 type Transaction interface {
+	LockNamespace() error
 	Head(application string) (Head, error)
 	Revision(application string, number int64) (Revision, error)
+	ListRevisions(application string) ([]RevisionMetadata, error)
 	AdvanceHead(application string, expected int64, next Head) error
 	InsertRevision(Revision) error
 	PruneThrough(application string, number int64) error
@@ -127,6 +142,11 @@ func (r *Repository) Publish(ctx context.Context, m Mutation) (int64, error) {
 	at := time.Now().UTC()
 	var number int64
 	err := r.db.WithinTransaction(ctx, func(tx Transaction) error {
+		if m.Operation == Create {
+			if err := tx.LockNamespace(); err != nil {
+				return err
+			}
+		}
 		head, err := tx.Head(m.Application)
 		if err != nil {
 			return err
@@ -183,6 +203,25 @@ func (r *Repository) Version(ctx context.Context, app string, number int64) (Rev
 		return Revision{}, ErrMissing
 	}
 	return r.read(ctx, app, number)
+}
+
+// ListVersions reads the retained history, newest first, including tombstones.
+func (r *Repository) ListVersions(ctx context.Context, app string) ([]RevisionMetadata, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
+	var versions []RevisionMetadata
+	err := r.db.WithinTransaction(ctx, func(tx Transaction) error {
+		var err error
+		versions, err = tx.ListRevisions(app)
+		if err == nil && len(versions) == 0 {
+			return ErrMissing
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return versions, nil
 }
 
 func (r *Repository) read(ctx context.Context, app string, number int64) (Revision, error) {

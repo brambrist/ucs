@@ -26,21 +26,14 @@ func (s *Source) Application() string { return s.application }
 // YAML returns a copy of the complete source, including defaults and descriptions.
 func (s *Source) YAML() []byte { return bytes.Clone(s.raw) }
 
+const maxSourceBytes = 1 << 20
+
 // Parse validates all scopes, including scopes that have no active reader.
 func Parse(data []byte, revision uint64) (*Source, error) {
-	if len(data) > 1<<20 {
+	if len(data) > maxSourceBytes {
 		return nil, fmt.Errorf("source exceeds 1 MiB")
 	}
-	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	var doc yaml.Node
-	if err := decoder.Decode(&doc); err != nil {
-		return nil, err
-	}
-	var extra yaml.Node
-	if err := decoder.Decode(&extra); err != io.EOF {
-		return nil, fmt.Errorf("expected exactly one YAML document")
-	}
-	value, err := decode(doc.Content[0])
+	value, err := decodeDocument(data, false)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +86,20 @@ func (s *Source) Resolve(ctx context.Context, selector ucs.Selector) (ucs.Snapsh
 	return ucs.Snapshot{Revision: s.revision, YAML: data}, nil
 }
 
-func decode(n *yaml.Node) (any, error) {
+func decodeDocument(data []byte, allowNull bool) (any, error) {
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	var doc yaml.Node
+	if err := decoder.Decode(&doc); err != nil {
+		return nil, err
+	}
+	var extra yaml.Node
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return nil, fmt.Errorf("expected exactly one YAML document")
+	}
+	return decode(doc.Content[0], allowNull)
+}
+
+func decode(n *yaml.Node, allowNull bool) (any, error) {
 	switch n.ShortTag() {
 	case "!!map":
 		if n.Kind != yaml.MappingNode {
@@ -108,7 +114,7 @@ func decode(n *yaml.Node) (any, error) {
 			if _, ok := m[key.Value]; ok {
 				return nil, fmt.Errorf("line %d: duplicate key %q", key.Line, key.Value)
 			}
-			v, err := decode(n.Content[i+1])
+			v, err := decode(n.Content[i+1], allowNull)
 			if err != nil {
 				return nil, err
 			}
@@ -121,13 +127,17 @@ func decode(n *yaml.Node) (any, error) {
 		}
 		a := make([]any, 0, len(n.Content))
 		for _, c := range n.Content {
-			v, err := decode(c)
+			v, err := decode(c, false)
 			if err != nil {
 				return nil, err
 			}
 			a = append(a, v)
 		}
 		return a, nil
+	case "!!null":
+		if allowNull && n.Kind == yaml.ScalarNode {
+			return nil, nil
+		}
 	case "!!str", "!!int", "!!float", "!!bool":
 		if n.Kind != yaml.ScalarNode {
 			break

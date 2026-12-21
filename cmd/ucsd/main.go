@@ -2,20 +2,26 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"feanor/ucs"
 	"feanor/ucs/embedded"
+	"feanor/ucs/internal/admin"
 	"feanor/ucs/internal/logging"
+	store "feanor/ucs/internal/store/mongo"
+	"feanor/ucs/internal/store/mongo/driver"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
@@ -42,7 +48,12 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	database := flags.String("database", "ucs", "MongoDB database")
 	cert := flags.String("tls-cert", "", "TLS certificate file")
 	key := flags.String("tls-key", "", "TLS key file")
+	adminApp := flags.String("admin-application", "", "application the source administrator can access")
+	adminGrants := flags.String("admin-override-grants", "", "JSON file of exact override grants for the configured operator")
+	adminActor := flags.String("admin-actor", "", "source administrator identity recorded in revisions")
+	retention := flags.Int64("retention", 20, "number of revisions retained per application on publication")
 	var scope ucs.Selector
+	readSelectors := flags.String("read-selectors", "", "JSON file of exact selectors allowed by UCS_READ_TOKEN")
 	flags.StringVar(&scope.Application, "application", "", "application allowed by UCS_READ_TOKEN")
 	flags.StringVar(&scope.Zone, "zone", "", "zone allowed by UCS_READ_TOKEN")
 	flags.StringVar(&scope.Host, "host", "", "host allowed by UCS_READ_TOKEN")
@@ -59,12 +70,49 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	if flags.NArg() != 0 {
 		return errors.New("unexpected server arguments")
 	}
-	if err := scope.Validate(); err != nil {
-		return err
+	scopes := map[ucs.Selector]struct{}{scope: {}}
+	if *readSelectors == "" {
+		if err := scope.Validate(); err != nil {
+			return err
+		}
+	} else {
+		if scope != (ucs.Selector{}) {
+			return errors.New("read-selectors cannot be combined with application, zone or host")
+		}
+		var err error
+		scopes, err = readSelectorGrants(*readSelectors)
+		if err != nil {
+			return err
+		}
 	}
 	token, uri := os.Getenv("UCS_READ_TOKEN"), os.Getenv("UCS_MONGO_URI")
 	if token == "" || uri == "" || *database == "" {
 		return errors.New("set UCS_READ_TOKEN and UCS_MONGO_URI and specify a database")
+	}
+	adminToken := os.Getenv("UCS_ADMIN_TOKEN")
+	if adminToken != "" || *adminApp != "" || *adminActor != "" || *adminGrants != "" {
+		if adminToken == "" || adminToken == token || strings.ContainsAny(adminToken, " \t\r\n") ||
+			*adminApp == "" || strings.Contains(*adminApp, "/") || *adminApp == "." || *adminApp == ".." ||
+			strings.TrimSpace(*adminActor) == "" || *retention < 1 {
+			return errors.New("source administration requires a distinct UCS_ADMIN_TOKEN, an application, an actor and positive retention")
+		}
+	}
+	backupToken, restoreToken := os.Getenv("UCS_BACKUP_TOKEN"), os.Getenv("UCS_RESTORE_TOKEN")
+	for _, archiveToken := range []string{backupToken, restoreToken} {
+		if archiveToken != "" && (archiveToken == token || archiveToken == adminToken || strings.ContainsAny(archiveToken, " \t\r\n")) {
+			return errors.New("archive operator credentials must be distinct from workload and source credentials")
+		}
+	}
+	if backupToken != "" && backupToken == restoreToken {
+		return errors.New("backup and restore require distinct operator credentials")
+	}
+	var grants []admin.OverrideGrant
+	if *adminGrants != "" {
+		var err error
+		grants, err = readOverrideGrants(*adminGrants)
+		if err != nil {
+			return err
+		}
 	}
 	host, _, err := net.SplitHostPort(*address)
 	if err != nil {
@@ -85,12 +133,28 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 		defer cancel()
 		_ = client.Disconnect(shutdown)
 	}()
-	reader, err := embedded.OpenServer(ctx, client.Database(*database), embedded.Options{Policy: policy, Logger: logger})
+	db := client.Database(*database)
+	reader, err := embedded.OpenServer(ctx, db, embedded.Options{Policy: policy, Logger: logger})
 	if err != nil {
 		return errors.New("MongoDB reader warmup failed")
 	}
 	defer reader.Close()
-	return serve(ctx, *address, *cert, *key, readHandler(reader, scope, token), policy.Timeout, logger)
+	handler := readHandlerWithScopes(reader, scopes, token)
+	if adminToken != "" || backupToken != "" || restoreToken != "" {
+		adapter := driver.New(db)
+		mux := http.NewServeMux()
+		if adminToken != "" {
+			repo, err := store.NewRepository(adapter, *retention, 5*time.Second)
+			if err != nil {
+				return err
+			}
+			admin.RegisterSourceRoutes(mux, repo, *adminApp, *adminActor, adminToken, grants)
+		}
+		admin.RegisterArchiveRoutes(mux, adapter, backupToken, restoreToken)
+		mux.Handle("/", handler)
+		handler = mux
+	}
+	return serve(ctx, *address, *cert, *key, handler, policy.Timeout, logger)
 }
 
 func serve(ctx context.Context, address, cert, key string, handler http.Handler, timeout time.Duration, logger *slog.Logger) error {
@@ -122,4 +186,27 @@ func serve(ctx context.Context, address, cert, key string, handler http.Handler,
 		defer server.Close()
 		return server.Shutdown(shutdown)
 	}
+}
+
+func readOverrideGrants(path string) ([]admin.OverrideGrant, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	decoder := json.NewDecoder(file)
+	decoder.DisallowUnknownFields()
+	var grants []admin.OverrideGrant
+	if err := decoder.Decode(&grants); err != nil || grants == nil {
+		return nil, errors.New("override grants must be a JSON array")
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return nil, errors.New("unexpected data after override grants")
+	}
+	for _, grant := range grants {
+		if (grant.Class != "business" && grant.Class != "system") || (grant.Host != "" && grant.Zone == "") {
+			return nil, errors.New("override grants require a valid class and a zone for host grants")
+		}
+	}
+	return grants, nil
 }

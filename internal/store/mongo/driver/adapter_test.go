@@ -123,6 +123,9 @@ func TestReplicaSet(t *testing.T) {
 	}
 	m.Operation, m.Expected, m.YAML = store.Delete, 2, nil
 	publish(3)
+	if err := db.Collection("heads").FindOne(ctx, bson.M{"_id": m.Application, "is_deleted": true}).Err(); err != nil {
+		t.Fatalf("expected flagged application head: %v", err)
+	}
 	if _, err := r.Current(ctx, m.Application); !errors.Is(err, store.ErrMissing) {
 		t.Fatalf("deleted current: %v", err)
 	}
@@ -132,6 +135,20 @@ func TestReplicaSet(t *testing.T) {
 	publish(5)
 	if _, err := r.Version(ctx, m.Application, 2); !errors.Is(err, store.ErrMissing) {
 		t.Fatalf("expected pruned revision: %v", err)
+	}
+	var pruned store.Revision
+	if err := db.Collection("revisions").FindOne(ctx, bson.M{
+		"application": m.Application, "number": 2, "is_deleted": true,
+	}).Decode(&pruned); err != nil || !bytes.Equal(pruned.YAML, v2) {
+		t.Fatalf("expected flagged revision with its original payload: %v", err)
+	}
+	versions, err := r.ListVersions(ctx, m.Application)
+	if err != nil || len(versions) != 3 || versions[2].Number != 3 {
+		t.Fatalf("unexpected retained history: %+v, %v", versions, err)
+	}
+	snapshot, err := adapter.ExportNamespace(ctx)
+	if err != nil || len(snapshot.Revisions) != 3 || snapshot.Revisions[0].Number != 3 {
+		t.Fatalf("unexpected archived history: %+v, %v", snapshot.Revisions, err)
 	}
 	if v, err := r.Version(ctx, m.Application, 3); err != nil || !v.Deleted {
 		t.Fatalf("tombstone: %+v, %v", v, err)

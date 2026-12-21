@@ -15,18 +15,18 @@ import (
 )
 
 type Adapter struct {
-	db               *mongo.Database
-	heads, revisions *mongo.Collection
+	db                          *mongo.Database
+	heads, revisions, namespace *mongo.Collection
 }
 
 // New uses the caller's client and connection pool. Setup is a separate
 // administrative step so read-only clients need no DDL permissions.
 func New(db *mongo.Database) *Adapter {
-	return &Adapter{db: db, heads: db.Collection("heads"), revisions: db.Collection("revisions")}
+	return &Adapter{db: db, heads: db.Collection("heads"), revisions: db.Collection("revisions"), namespace: db.Collection("namespace")}
 }
 
 func (a *Adapter) Setup(ctx context.Context) error {
-	for _, name := range []string{a.heads.Name(), a.revisions.Name()} {
+	for _, name := range []string{a.heads.Name(), a.revisions.Name(), a.namespace.Name()} {
 		err := a.db.CreateCollection(ctx, name)
 		var server mongo.ServerError
 		if err != nil && !(errors.As(err, &server) && server.HasErrorCode(48)) {
@@ -62,7 +62,7 @@ func (a *Adapter) WithinTransaction(ctx context.Context, fn func(store.Transacti
 		}
 		if err := fn(&transaction{a, ctx}); err != nil {
 			_ = s.AbortTransaction(ctx)
-			if hasLabel(err, "TransientTransactionError") {
+			if errors.Is(err, errNamespaceRace) || hasLabel(err, "TransientTransactionError") {
 				continue
 			}
 			return err
@@ -112,22 +112,38 @@ func (t *transaction) Head(app string) (store.Head, error) {
 
 func (t *transaction) Revision(app string, number int64) (store.Revision, error) {
 	var v store.Revision
-	err := t.revisions.FindOne(t.ctx, bson.M{"application": app, "number": number}).Decode(&v)
+	err := t.revisions.FindOne(t.ctx, bson.M{"application": app, "number": number, "is_deleted": bson.M{"$ne": true}}).Decode(&v)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return store.Revision{}, store.ErrMissing
 	}
 	return v, err
 }
 
+func (t *transaction) ListRevisions(app string) ([]store.RevisionMetadata, error) {
+	cursor, err := t.revisions.Find(t.ctx, bson.M{"application": app, "is_deleted": bson.M{"$ne": true}}, options.Find().
+		SetProjection(bson.M{"_id": 0, "number": 1, "deleted": 1, "actor": 1, "operation": 1, "createdat": 1}).
+		SetSort(bson.D{{Key: "number", Value: -1}}))
+	if err != nil {
+		return nil, err
+	}
+	var versions []store.RevisionMetadata
+	if err := cursor.All(t.ctx, &versions); err != nil {
+		return nil, err
+	}
+	return versions, nil
+}
+
 func (t *transaction) AdvanceHead(app string, expected int64, next store.Head) error {
+	fields := bson.M{"number": next.Number, "deleted": next.Deleted, "is_deleted": next.Deleted}
 	if expected == 0 {
-		_, err := t.heads.InsertOne(t.ctx, bson.M{"_id": app, "number": next.Number, "deleted": next.Deleted})
+		fields["_id"] = app
+		_, err := t.heads.InsertOne(t.ctx, fields)
 		if mongo.IsDuplicateKeyError(err) {
 			return store.ErrConflict
 		}
 		return err
 	}
-	result, err := t.heads.UpdateOne(t.ctx, bson.M{"_id": app, "number": expected}, bson.M{"$set": next})
+	result, err := t.heads.UpdateOne(t.ctx, bson.M{"_id": app, "number": expected}, bson.M{"$set": fields})
 	if err != nil {
 		return err
 	}
@@ -143,7 +159,8 @@ func (t *transaction) InsertRevision(v store.Revision) error {
 }
 
 func (t *transaction) PruneThrough(app string, number int64) error {
-	_, err := t.revisions.DeleteMany(t.ctx, bson.M{"application": app, "number": bson.M{"$lte": number}})
+	_, err := t.revisions.UpdateMany(t.ctx, bson.M{"application": app, "number": bson.M{"$lte": number}, "is_deleted": bson.M{"$ne": true}},
+		bson.M{"$set": bson.M{"is_deleted": true}})
 	return err
 }
 

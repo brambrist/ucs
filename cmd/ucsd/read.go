@@ -5,11 +5,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +23,38 @@ import (
 )
 
 func readHandler(reader ucs.Reader, scope ucs.Selector, token string) http.Handler {
+	return readHandlerWithScopes(reader, map[ucs.Selector]struct{}{scope: {}}, token)
+}
+
+func readSelectorGrants(path string) (map[ucs.Selector]struct{}, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	decoder := json.NewDecoder(file)
+	decoder.DisallowUnknownFields()
+	var selectors []ucs.Selector
+	if err := decoder.Decode(&selectors); err != nil || len(selectors) == 0 {
+		return nil, errors.New("read selectors must be a nonempty JSON array")
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return nil, errors.New("unexpected data after read selectors")
+	}
+	scopes := make(map[ucs.Selector]struct{}, len(selectors))
+	for _, selector := range selectors {
+		if err := selector.Validate(); err != nil {
+			return nil, err
+		}
+		if strings.Contains(selector.Application, "/") {
+			return nil, errors.New("read selector application cannot contain a slash")
+		}
+		scopes[selector] = struct{}{}
+	}
+	return scopes, nil
+}
+
+func readHandlerWithScopes(reader ucs.Reader, scopes map[ucs.Selector]struct{}, token string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
@@ -60,7 +95,7 @@ func readHandler(reader ucs.Reader, scope ucs.Selector, token string) http.Handl
 				return
 			}
 		}
-		if token != "" && selector != scope {
+		if _, allowed := scopes[selector]; token != "" && !allowed {
 			http.Error(w, "selector outside credential scope", http.StatusForbidden)
 			return
 		}
