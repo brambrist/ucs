@@ -1,6 +1,6 @@
 # Implementation sequence
 
-The YAML source reader now resolves a complete source document into a Go snapshot. The public reader types, retry wrapper, structured logger, and warmup staging functions also have unit tests. Versioned storage is in progress.
+The YAML source reader now resolves a complete source document into a Go snapshot. The public reader types, retry wrapper, structured logger, and warmup staging functions also have unit tests. Versioned storage and the embedded reader have replica-set integration coverage.
 
 ## Completed: resolve the checkout fixture from YAML
 
@@ -15,9 +15,13 @@ The fixture and validation tests pass under `go test -race ./...` without MongoD
 
 The [repository](../../internal/store/mongo/repository.go) validates mutations and publishes revision, head, audit metadata and pruning operations through a transaction interface. Unit tests exercise create/update races, deletion and recreation, rollback, retention, validation failure, transaction abort and a lost commit acknowledgement using a test double.
 
-The [single-member replica-set fixture](../../internal/store/mongo/compose.test.yaml) is for transaction integration testing. From the repository root, run `docker compose -f internal/store/mongo/compose.test.yaml up -d --wait` to start it and `docker compose -f internal/store/mongo/compose.test.yaml down` to remove it. The [Go driver adapter](../../internal/store/mongo/driver/adapter.go) creates the collections and unique revision index, binds operations to a snapshot transaction, and retries an unknown commit on the same session. Run `go mod tidy` to resolve the driver dependencies, then run `UCS_TEST_MONGO_URI='mongodb://localhost:27018/?replicaSet=ucs-test' UCS_TEST_MONGO_FAILPOINTS=1 go test -race -v ./internal/store/mongo/driver` against the disposable fixture. Live verification is pending. Multi-member primary election remains part of A11.
+The [single-member replica-set fixture](../../internal/store/mongo/compose.test.yaml) is for transaction integration testing. From the repository root, run `docker compose -f internal/store/mongo/compose.test.yaml up -d --wait` to start it and `docker compose -f internal/store/mongo/compose.test.yaml down` to remove it. The [Go driver adapter](../../internal/store/mongo/driver/adapter.go) creates the collections and unique revision index, binds operations to a snapshot transaction, and retries an unknown commit on the same session. Run `go mod tidy` to resolve the driver dependencies, then run `UCS_TEST_MONGO_URI='mongodb://localhost:27018/?replicaSet=ucs-test' UCS_TEST_MONGO_FAILPOINTS=1 go test -race -v ./internal/store/mongo/driver` against the disposable fixture. The single-member fixture passed ten consecutive race-enabled runs, including concurrent creates and updates, rollback, pruning, and same-transaction commit retry. Multi-member primary election remains part of A11.
 
-## Subsequent milestones
+## Embedded reader and live cache
+
+The [reader](../../embedded/reader.go) supports selector-only startup, full server staging, bounded LRU caching, and change-stream recovery. The live test interrupts a cursor, injects history loss, updates a DC during startup, then deletes and recreates the application. With the disposable fixture above, use `UCS_TEST_MONGO_URI='mongodb://localhost:27018/?replicaSet=ucs-test' UCS_TEST_MONGO_FAILPOINTS=1 go test -race -p 1 -count=1 ./...`. Serialize packages because both integration suites configure the same MongoDB failpoint.
+
+## Milestone gates
 
 | Order | Deliverable | Evidence required to finish |
 | --- | --- | --- |

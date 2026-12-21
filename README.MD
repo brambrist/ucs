@@ -2,11 +2,11 @@
 
 UCS gives each application a versioned YAML configuration selected by application, zone (DC), and host. Go applications can embed a reader. The stand-alone design gives other applications the same resolved values through a localhost REST API or an atomically updated file.
 
-**Project status.** The Go reader contract, YAML source reader, retry policy, property resolver, startup cache primitives, and structured logger have unit tests. The MongoDB adapter, live subscriptions, server, agent, and DevOps CLI are planned milestones. [Implementation sequence](specs/001-unified-config/tasks.md)
+**Project status.** The Go reader contract, YAML source reader, retry policy, property resolver, startup cache primitives, and structured logger have unit tests. The MongoDB adapter and embedded reader support replica-set transactions and live subscriptions. The stand-alone read server, remote Go reader and agent are implemented. The administration API and CLI are planned milestones. [Implementation sequence](specs/001-unified-config/tasks.md)
 
 ## Run the project checks
 
-From the repository root, with Go 1.22 or later, run the following commands. The unit suite runs locally without a MongoDB cluster.
+From the repository root, with Go 1.25 or later, run the following commands. The unit suite runs locally without a MongoDB cluster.
 
 ```sh
 go test ./...
@@ -56,9 +56,27 @@ func ReadWorkerConfig(ctx context.Context, source ucs.Reader) (ucs.Snapshot, err
 }
 ```
 
-In a long-running application, construct the wrapped reader once and reuse it across calls. Embedded startup is specified to warm only the requested selector, including its inherited values.
+In a long-running application, construct the wrapped reader once and reuse it across calls. For MongoDB, pass a database from your existing Go driver v2 client to `embedded.Open`. Use a replica set, enable read and change-stream access to the UCS collections, and configure the client with `SetRetryReads(false)` so UCS owns read retries. The reader warms the selected host, including inherited properties, and loads additional selectors on demand.
 
-## Stand-alone usage (planned)
+```go
+// Imports include "feanor/ucs" and "feanor/ucs/embedded".
+// db is a *mongo.Database. Keep reader alive for the application lifetime.
+key := ucs.Selector{Application: "checkout", Zone: "dc1", Host: "worker-01"}
+reader, err := embedded.Open(ctx, db, key, embedded.Options{})
+if err != nil {
+    return err
+}
+defer reader.Close()
+snapshot, err := reader.Resolve(ctx, key)
+if err != nil {
+    return err
+}
+// Consume snapshot.YAML and snapshot.Revision here.
+```
+
+`embedded.OpenServer` stages all declared views before returning. Both modes default to 4,096 cached entries, 64 MiB of YAML and a 30-second freshness limit. Each reader owns a change stream. Reuse it across requests and close it before disconnecting the MongoDB client. [Reader implementation](embedded/reader.go)
+
+## Stand-alone usage
 
 The UCS agent runs alongside the consuming application and fetches its resolved YAML. In HTTP mode, start the agent against the zone service, then query it from another terminal. Each request supplies its own selector.
 
@@ -102,6 +120,6 @@ The deployment design uses an active-active UCS tier with at least three ready i
 | --- | --- |
 | Module root | Public Go types, read policy, and their tests |
 | [internal](internal) | Resolver, cache, logging, and packages reserved for MongoDB, administration, and the agent |
-| [cmd/ucsd](cmd/ucsd/README.md) and [cmd/ucsctl](cmd/ucsctl/README.md) | Planned command entry points |
+| [cmd/ucsd](cmd/ucsd/README.md) and [cmd/ucsctl](cmd/ucsctl/README.md) | Server and agent entry point, plus the planned DevOps CLI |
 | [Behavioral specification](specs/001-unified-config/spec.md) | YAML model, inheritance, revision retention, and consistency |
 | [Acceptance scenarios](specs/001-unified-config/acceptance.md) | Correctness, failover, and load-test criteria |

@@ -14,10 +14,11 @@ import (
 // calls emit synchronously, and stops on its first error.
 type ScanCurrent func(ctx context.Context, emit func(ucs.Selector, ucs.Snapshot) error) error
 
-// WarmSet is an immutable startup generation, handed to the live cache on success.
+// WarmSet is a private startup generation, handed to the live cache on success.
 type WarmSet struct {
 	entries map[ucs.Selector]ucs.Snapshot
 	all     bool
+	used    int
 }
 
 // WarmServer stages the full scan privately. Limits cover entry count and YAML payload bytes.
@@ -29,6 +30,25 @@ func WarmServer(ctx context.Context, scan ScanCurrent, maxEntries, maxBytes int)
 		return nil, err
 	}
 	set := &WarmSet{entries: make(map[ucs.Selector]ucs.Snapshot), all: true}
+	if err := set.refresh(ctx, scan, maxEntries, maxBytes); err != nil {
+		return nil, err
+	}
+	return set, nil
+}
+
+// Refresh replaces all staged views of affected applications. Discard the
+// private generation on error, just as for an interrupted initial scan.
+func (set *WarmSet) Refresh(ctx context.Context, apps map[string]bool, scan ScanCurrent, maxEntries, maxBytes int) error {
+	for key, v := range set.entries {
+		if apps[key.Application] {
+			delete(set.entries, key)
+			set.used -= len(v.YAML)
+		}
+	}
+	return set.refresh(ctx, scan, maxEntries, maxBytes)
+}
+
+func (set *WarmSet) refresh(ctx context.Context, scan ScanCurrent, maxEntries, maxBytes int) error {
 	err := scan(ctx, func(s ucs.Selector, v ucs.Snapshot) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -39,21 +59,18 @@ func WarmServer(ctx context.Context, scan ScanCurrent, maxEntries, maxBytes int)
 		if _, exists := set.entries[s]; exists {
 			return fmt.Errorf("duplicate warmup selector %v", s)
 		}
-		if len(set.entries) >= maxEntries || len(v.YAML) > maxBytes {
+		if len(set.entries) >= maxEntries || len(v.YAML) > maxBytes-set.used {
 			return errors.New("server warmup exceeds cache capacity")
 		}
-		maxBytes -= len(v.YAML)
+		set.used += len(v.YAML)
 		v.YAML = bytes.Clone(v.YAML)
 		set.entries[s] = v
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return set, nil
+	return ctx.Err()
 }
 
 // WarmSelector fetches only the requested effective configuration through reader.
@@ -72,7 +89,7 @@ func WarmSelector(ctx context.Context, reader ucs.Reader, s ucs.Selector) (*Warm
 		return nil, err
 	}
 	v.YAML = bytes.Clone(v.YAML)
-	return &WarmSet{entries: map[ucs.Selector]ucs.Snapshot{s: v}}, nil
+	return &WarmSet{entries: map[ucs.Selector]ucs.Snapshot{s: v}, used: len(v.YAML)}, nil
 }
 
 // Lookup returns a caller-owned snapshot. Only a complete server generation

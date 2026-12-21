@@ -138,3 +138,17 @@ func decode(n *yaml.Node) (any, error) {
 	}
 	return nil, fmt.Errorf("line %d: unsupported YAML value", n.Line)
 }
+
+// Selectors enumerates the explicit views needed by server warmup.
+func (s *Source) Selectors() []ucs.Selector {
+	keys := []ucs.Selector{{Application: s.application}}
+	for zone := range s.values.Zones {
+		keys = append(keys, ucs.Selector{Application: s.application, Zone: zone})
+	}
+	for zone, hosts := range s.values.Hosts {
+		for host := range hosts {
+			keys = append(keys, ucs.Selector{Application: s.application, Zone: zone, Host: host})
+		}
+	}
+	return keys
+}

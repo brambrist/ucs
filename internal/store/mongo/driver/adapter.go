@@ -146,3 +146,35 @@ func (t *transaction) PruneThrough(app string, number int64) error {
 	_, err := t.revisions.DeleteMany(t.ctx, bson.M{"application": app, "number": bson.M{"$lte": number}})
 	return err
 }
+
+// ScanCurrent calls stage once per snapshot attempt, including transaction retries.
+func (a *Adapter) ScanCurrent(ctx context.Context, stage func(func(func(store.Revision) error) error) error) error {
+	return a.WithinTransaction(ctx, func(tx store.Transaction) error {
+		return stage(tx.(*transaction).scan)
+	})
+}
+
+func (t *transaction) scan(visit func(store.Revision) error) error {
+	cursor, err := t.heads.Find(t.ctx, bson.M{"deleted": false})
+	if err != nil {
+		return err
+	}
+	defer cursor.Close(t.ctx)
+	for cursor.Next(t.ctx) {
+		var h struct {
+			Application string `bson:"_id"`
+			Number      int64
+		}
+		if err := cursor.Decode(&h); err != nil {
+			return err
+		}
+		v, err := t.Revision(h.Application, h.Number)
+		if err != nil {
+			return err
+		}
+		if err := visit(v); err != nil {
+			return err
+		}
+	}
+	return cursor.Err()
+}

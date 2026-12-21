@@ -6,7 +6,7 @@ The Go contract is [ucs.Reader](../../client.go). A successful Resolve returns i
 
 The network read contract is GET /v1/config/{application}?zone=dc1&host=worker-01. Return application/yaml and an ETag identifying the selected representation and revision. Accept If-None-Match and return 304 for an unchanged result. Return 400 for invalid selectors, 404 for missing applications and 503 for unavailable data. Scope workload credentials to their allowed applications and selectors. Apply the same restrictions when the agent forwards requests.
 
-Planned agent invocations:
+Agent invocations:
 
     ucsd agent --upstream https://ucs.dc1.example --listen 127.0.0.1:8080
     ucsd agent --upstream https://ucs.dc1.example --application checkout --zone dc1 --host worker-01 --output /run/checkout/config.yaml
@@ -50,4 +50,4 @@ A rollback uploads the downloaded older source against the current head. Backup 
 
 Embedded clients can call WithReadPolicy(reader, DefaultReadPolicy()) and adjust the ReadPolicy fields before wrapping the reader. A reader must honor its attempt context. A transient backend error wraps ErrUnavailable. Caller cancellation and deadline exhaustion remain detectable with errors.Is.
 
-Planned server and agent flags are --read-timeout, --read-attempt-timeout and --read-max-attempts. File polling applies the policy to each fetch. Values must be positive and setting max attempts to one disables retry. Configure the MongoDB cluster URI at server or embedded-reader bootstrap. These runtime settings are independent of values in application configuration documents.
+Server and agent flags are --read-timeout, --read-attempt-timeout and --read-max-attempts. File polling applies the policy to each fetch. Values must be positive and setting max attempts to one disables retry. Configure the MongoDB cluster URI at server or embedded-reader bootstrap. These runtime settings are independent of values in application configuration documents.

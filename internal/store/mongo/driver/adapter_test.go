@@ -5,12 +5,14 @@ import (
 	"context"
 	"errors"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
 	store "feanor/ucs/internal/store/mongo"
 	"feanor/ucs/internal/store/mongo/driver"
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/event"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
@@ -23,7 +25,23 @@ func TestReplicaSet(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	name := "ucs_test_" + bson.NewObjectID().Hex()
-	client, err := mongo.Connect(options.Client().ApplyURI(uri).SetAppName(name))
+	type commitID struct {
+		session string
+		number  int64
+	}
+	var mu sync.Mutex
+	var commits []commitID
+	monitor := &event.CommandMonitor{Started: func(_ context.Context, e *event.CommandStartedEvent) {
+		if e.CommandName != "commitTransaction" {
+			return
+		}
+		id := e.Command.Lookup("lsid").Document()
+		number := e.Command.Lookup("txnNumber").Int64()
+		mu.Lock()
+		defer mu.Unlock()
+		commits = append(commits, commitID{string(id), number})
+	}}
+	client, err := mongo.Connect(options.Client().ApplyURI(uri).SetAppName(name).SetMonitor(monitor))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,27 +76,50 @@ func TestReplicaSet(t *testing.T) {
 			t.Fatalf("%s: revision=%d error=%v", m.Operation, n, err)
 		}
 	}
-	publish(1)
+	type outcome struct {
+		candidate store.Mutation
+		number    int64
+		err       error
+	}
+	other := m
+	other.Actor = "second-writer"
+	other.YAML = bytes.Replace(data, []byte("retries: 3"), []byte("retries: 5"), 1)
+	if bytes.Equal(m.YAML, other.YAML) {
+		t.Fatal("fixture must produce distinct writes")
+	}
+	race := func(first, second store.Mutation, expected int64) outcome {
+		t.Helper()
+		start := make(chan struct{})
+		results := make(chan outcome, 2)
+		for _, candidate := range []store.Mutation{first, second} {
+			go func(candidate store.Mutation) {
+				<-start
+				number, err := r.Publish(ctx, candidate)
+				results <- outcome{candidate, number, err}
+			}(candidate)
+		}
+		close(start)
+		winner, loser := <-results, <-results
+		if winner.err != nil {
+			winner, loser = loser, winner
+		}
+		if winner.err != nil || winner.number != expected || !errors.Is(loser.err, store.ErrConflict) || loser.number != 0 {
+			t.Fatalf("expected one winner and one conflict, got %d (%v) and %d (%v)", winner.number, winner.err, loser.number, loser.err)
+		}
+		return winner
+	}
+	race(m, m, 1)
 	m.Operation, m.Expected = store.Update, 1
 	m.YAML = bytes.Replace(data, []byte("retries: 3"), []byte("retries: 4"), 1)
-	v2 := bytes.Clone(m.YAML)
 	invalid := m
 	invalid.YAML = []byte("application: checkout")
 	if _, err := r.Publish(ctx, invalid); err == nil {
 		t.Fatal("invalid source accepted")
 	}
-	start := make(chan struct{})
-	results := make(chan error, 2)
-	for i := 0; i < 2; i++ {
-		go func(candidate store.Mutation) { <-start; _, err := r.Publish(ctx, candidate); results <- err }(m)
-	}
-	close(start)
-	a, b := <-results, <-results
-	if a == nil {
-		a, b = b, a
-	}
-	if !errors.Is(a, store.ErrConflict) || b != nil {
-		t.Fatalf("expected one winner and one conflict, got %v and %v", a, b)
+	winner := race(m, other, 2)
+	v2 := winner.candidate.YAML
+	if current, err := r.Current(ctx, m.Application); err != nil || current.Number != 2 || current.Actor != winner.candidate.Actor || !bytes.Equal(current.YAML, v2) {
+		t.Fatalf("head differs from winning update at revision %d: %v", current.Number, err)
 	}
 	m.Operation, m.Expected, m.YAML = store.Delete, 2, nil
 	publish(3)
@@ -115,13 +156,29 @@ func TestReplicaSet(t *testing.T) {
 		if err := admin.RunCommand(ctx, cmd).Decode(&configured); err != nil {
 			t.Fatal(err)
 		}
+		mu.Lock()
+		commits = nil
+		mu.Unlock()
 		m.Operation, m.Expected, m.Target, m.YAML = store.Update, 5, 0, data
 		n, err := r.Publish(ctx, m)
 		if err != nil || n != 6 {
 			t.Fatalf("commit recovery returned revision %d, %v", n, err)
 		}
-		fired := bson.D{{Key: "waitForFailPoint", Value: "failCommand"}, {Key: "timesEntered", Value: configured.Count + 1}, {Key: "maxTimeMS", Value: 2000}}
-		if err := admin.RunCommand(ctx, fired).Err(); err != nil {
+		mu.Lock()
+		attempts := append([]commitID(nil), commits...)
+		mu.Unlock()
+		if len(attempts) < 2 {
+			t.Fatalf("expected a commit retry, observed %d attempts", len(attempts))
+		}
+		for _, attempt := range attempts[1:] {
+			if attempt != attempts[0] {
+				t.Fatal("commit retry changed session or transaction number")
+			}
+		}
+		fired := bson.D{{Key: "waitForFailPoint", Value: "failCommand"}, {Key: "timesEntered", Value: configured.Count + 1}}
+		waitCtx, cancelWait := context.WithTimeout(ctx, 2*time.Second)
+		defer cancelWait()
+		if err := admin.RunCommand(waitCtx, fired).Err(); err != nil {
 			t.Fatalf("commit error was not injected: %v", err)
 		}
 		if v, err := r.Current(ctx, m.Application); err != nil || v.Number != 6 {
