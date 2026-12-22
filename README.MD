@@ -14,6 +14,39 @@ go test -race ./...
 go vet ./...
 ```
 
+## Debug Go locally
+
+Install [Delve](https://github.com/go-delve/delve) for your Go toolchain and
+put `dlv` on your `PATH`. From the repository root, build and launch either
+command under Delve.
+
+```sh
+make debug
+dlv exec ./bin/debug/ucsd -- server --database ucs
+dlv exec ./bin/debug/ucsctl -- download checkout
+```
+
+`make debug` keeps source paths and debugging symbols and disables compiler
+optimizations and inlining. It writes the binaries to `bin/debug/`. Arguments
+after `--` go to the UCS command. Set the normal runtime environment described
+in the [server](cmd/ucsd/README.md) and [CLI](cmd/ucsctl/README.md) guides.
+
+To debug a single unit test without MongoDB, run:
+
+```sh
+dlv test ./source -- -test.run '^TestCheckout$'
+```
+
+At the Delve prompt, use `break main.main` for a command or `break TestCheckout`
+for the test, then `continue` to reach the breakpoint.
+
+In VS Code, install the Go extension (`golang.go`), open the repository root,
+and choose **UCS: Debug server**, **UCS: Debug CLI download**, or
+**UCS: Debug TestCheckout** in **Run and Debug**. Press **F5** to start.
+The server and CLI profiles run `make debug` first and inherit the editor's
+environment. For those profiles, start VS Code from an environment with the
+required UCS variables set. Edit `.vscode/launch.json` to change command arguments.
+
 ## How a server inherits configuration
 
 Each YAML source document defines typed keys, required defaults, optional descriptions, and overrides. Resolution applies defaults, then global, DC, zone, and host overrides. Each supplied leaf replaces the previous value. Omitted properties inherit, including siblings inside the same object. Explicit values such as zero and false are preserved.

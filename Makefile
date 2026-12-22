@@ -15,6 +15,7 @@ BUILD_FLAGS     ?= -trimpath
 TEST_FLAGS      ?= -count=1
 
 BIN_DIR         := bin
+DEBUG_DIR       := $(BIN_DIR)/debug
 COVERAGE_FILE   := $(BIN_DIR)/coverage.out
 COVERPROFILE    := coverage.out
 
@@ -24,15 +25,13 @@ COMMIT          ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknow
 BUILD_DATE      ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 PKG             ?= feanor/ucs
 
-LDFLAGS := -s -w \
-	-X '$(PKG)/internal/buildinfo.Version=$(VERSION)' \
+BUILDINFO_LDFLAGS := -X '$(PKG)/internal/buildinfo.Version=$(VERSION)' \
 	-X '$(PKG)/internal/buildinfo.Commit=$(COMMIT)' \
 	-X '$(PKG)/internal/buildinfo.Date=$(BUILD_DATE)'
+LDFLAGS := -s -w $(BUILDINFO_LDFLAGS)
 
 # --------------------------------------------------------------- entrypoints --
-# cmd/ucsd and cmd/ucsctl are planned milestones and currently hold only
-# READMEs, so entry points are discovered rather than hard-coded. Once a
-# cmd/<name>/main.go exists it is picked up automatically and built into bin/.
+# Discover each cmd/<name>/main.go entry point for release and debug builds.
 CMD_SOURCES := $(sort $(wildcard cmd/*/main.go))
 CMD_NAMES   := $(notdir $(patsubst cmd/%/main.go,%,$(CMD_SOURCES)))
 BINARIES    := $(addprefix $(BIN_DIR)/,$(CMD_NAMES))
@@ -63,6 +62,12 @@ $(BIN_DIR):
 $(BIN_DIR)/%: $(BIN_DIR)
 	@echo "==> building $*"
 	@$(GO) build $(GOFLAGS) $(BUILD_FLAGS) -ldflags '$(LDFLAGS)' -o $@ ./cmd/$*
+
+.PHONY: debug
+debug: ## Build Delve-ready command binaries in $(DEBUG_DIR)
+	@mkdir -p $(DEBUG_DIR)
+	@$(GO) build $(GOFLAGS) -trimpath=false -gcflags='all=-N -l' \
+		-ldflags '$(BUILDINFO_LDFLAGS)' -o $(DEBUG_DIR)/ $(addprefix ./cmd/,$(CMD_NAMES))
 
 .PHONY: test
 test: ## Run the unit suite (no MongoDB cluster required)
