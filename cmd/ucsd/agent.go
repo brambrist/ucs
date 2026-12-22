@@ -20,6 +20,7 @@ func runAgent(ctx context.Context, args []string, logger *slog.Logger) error {
 	output := flags.String("output", "", "managed YAML output path for file mode")
 	var selector ucs.Selector
 	flags.StringVar(&selector.Application, "application", "", "application for file mode")
+	flags.StringVar(&selector.DC, "dc", "", "data center for file mode")
 	flags.StringVar(&selector.Zone, "zone", "", "zone for file mode")
 	flags.StringVar(&selector.Host, "host", "", "host for file mode")
 	policy := ucs.DefaultReadPolicy()

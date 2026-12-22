@@ -24,8 +24,6 @@ import (
 	"feanor/ucs/source"
 )
 
-const maxSourceBytes = 1 << 20
-
 const usage = `Usage:
   ucsctl upload FILE (--create | --if-match '"r12"')
   ucsctl download APP [--revision N] [--out FILE]
@@ -293,12 +291,12 @@ func readUpload(path string) ([]byte, error) {
 }
 
 func readSource(reader io.Reader) ([]byte, error) {
-	body, err := io.ReadAll(io.LimitReader(reader, maxSourceBytes+1))
+	body, err := io.ReadAll(io.LimitReader(reader, source.MaxSourceBytes+1))
 	if err != nil {
 		return nil, errors.New("could not read source YAML")
 	}
-	if len(body) > maxSourceBytes {
-		return nil, errors.New("source exceeds 1 MiB")
+	if len(body) > source.MaxSourceBytes {
+		return nil, errors.New("source exceeds 16 MiB")
 	}
 	return body, nil
 }

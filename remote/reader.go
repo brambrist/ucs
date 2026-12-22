@@ -88,7 +88,11 @@ func (r *Reader) Fetch(ctx context.Context, s ucs.Selector, etag string) (ucs.Sn
 
 func (r *Reader) fetch(ctx context.Context, s ucs.Selector, etag string) (ucs.Snapshot, string, bool, error) {
 	target := r.upstream.JoinPath("v1", "config", url.PathEscape(s.Application))
-	target.RawQuery = url.Values{"zone": {s.Zone}, "host": {s.Host}}.Encode()
+	query := url.Values{"zone": {s.Zone}, "host": {s.Host}}
+	if s.DC != "" {
+		query.Set("dc", s.DC)
+	}
+	target.RawQuery = query.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
 		return ucs.Snapshot{}, "", false, err

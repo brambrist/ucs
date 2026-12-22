@@ -335,7 +335,7 @@ func TestDeliveryParity(t *testing.T) {
 		}
 		read := request(http.MethodGet, path, "operator-fixture", "", nil)
 		etag := read.Header().Get("ETag")
-		if read.Code != http.StatusOK || etag != `"r`+strconv.FormatInt(initial, 10)+`"` || !bytes.Equal(read.Body.Bytes(), adminInput) {
+		if read.Code != http.StatusOK || etag != `"r`+strconv.FormatInt(initial, 10)+`"` || !bytes.Equal(read.Body.Bytes(), canonicalSource(t, adminInput)) {
 			t.Fatalf("GET status = %d, ETag = %q, want current source at revision %d", read.Code, etag, initial)
 		}
 		for _, test := range []struct {

@@ -4,12 +4,26 @@ package resolver
 import "feanor/ucs"
 
 // Document holds normalized values from one application revision.
-// Objects are map[string]any and arrays are []any of scalar values.
+// Objects are map[string]any and arrays are []any.
 type Document struct {
 	Defaults map[string]any
 	Global   map[string]any
 	Zones    map[string]map[string]any
 	Hosts    map[string]map[string]map[string]any // zone, then host
+	DCs      map[string]DataCenter
+}
+
+type DataCenter struct {
+	Values map[string]any
+	Zones  map[string]map[string]any
+	Hosts  map[string]map[string]map[string]any
+}
+
+func (d Document) Locality(dc string) DataCenter {
+	if dc == "" {
+		return DataCenter{Zones: d.Zones, Hosts: d.Hosts}
+	}
+	return d.DCs[dc]
 }
 
 // Resolve computes a fresh snapshot. The caller selects the application document.
@@ -20,12 +34,10 @@ func (d Document) Resolve(s ucs.Selector) (map[string]any, error) {
 	values := make(map[string]any)
 	overlay(values, d.Defaults)
 	overlay(values, d.Global)
-	if s.Zone != "" {
-		overlay(values, d.Zones[s.Zone])
-	}
-	if s.Host != "" {
-		overlay(values, d.Hosts[s.Zone][s.Host])
-	}
+	local := d.Locality(s.DC)
+	overlay(values, local.Values)
+	overlay(values, local.Zones[s.Zone])
+	overlay(values, local.Hosts[s.Zone][s.Host])
 	return values, nil
 }
 
@@ -40,11 +52,26 @@ func overlay(dst, src map[string]any) {
 			}
 			overlay(child, v)
 		case []any:
-			items := make([]any, len(v))
-			copy(items, v)
-			dst[key] = items
+			dst[key] = cloneArray(v)
 		default:
 			dst[key] = v
 		}
 	}
+}
+
+func cloneArray(values []any) []any {
+	result := make([]any, len(values))
+	for i, value := range values {
+		switch v := value.(type) {
+		case map[string]any:
+			copy := make(map[string]any, len(v))
+			overlay(copy, v)
+			result[i] = copy
+		case []any:
+			result[i] = cloneArray(v)
+		default:
+			result[i] = value
+		}
+	}
+	return result
 }

@@ -8,8 +8,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"feanor/ucs"
 	"feanor/ucs/internal/admin"
 	store "feanor/ucs/internal/store/mongo"
+	"feanor/ucs/source"
 )
 
 func testAdministrativeLifecycle(t *testing.T, ctx context.Context, repo *store.Repository, fixture []byte) {
@@ -104,7 +106,47 @@ func testAdministrativeLifecycle(t *testing.T, ctx context.Context, repo *store.
 	}
 	live := request(operator, http.MethodGet, item+"/versions/3", "", nil)
 	check(live, http.StatusOK, `"r3"`)
-	if live.Header().Get("Content-Type") != "application/yaml" || !bytes.Equal(live.Body.Bytes(), body) {
+	if live.Header().Get("Content-Type") != "application/yaml" || !bytes.Equal(live.Body.Bytes(), canonicalSource(t, body)) {
 		t.Fatalf("retained source differs from the original YAML")
 	}
+
+	locality := "?zone=dc1&host=worker-01"
+	parameter := item + "/parameter" + locality + "&path=http.retries"
+	check(request(scoped, http.MethodPut, parameter, `"r4"`, []byte("9")), http.StatusForbidden, "")
+	check(request(operator, http.MethodPut, parameter, `"r4"`, []byte("9")), http.StatusNoContent, `"r5"`)
+	check(request(operator, http.MethodDelete, parameter, `"r4"`, nil), http.StatusPreconditionFailed, "")
+	info := request(operator, http.MethodGet, parameter, "", nil)
+	check(info, http.StatusOK, `"r5"`)
+	snapshot := ucs.Snapshot{YAML: info.Body.Bytes()}
+	for path, want := range map[string]any{"local.value": 9, "inherited.value": 3, "effective.value": 9, "source.scope": "server"} {
+		got, found, err := snapshot.Lookup(path)
+		if err != nil || !found || got != want {
+			t.Errorf("%s = %v, %v, %v, want %v", path, got, found, err, want)
+		}
+	}
+	check(request(operator, http.MethodDelete, parameter, `"r5"`, nil), http.StatusNoContent, `"r6"`)
+	check(request(operator, http.MethodPut, item+"/local"+locality, `"r6"`, []byte("http: {timeoutMs: 550}")), http.StatusNoContent, `"r7"`)
+	local := request(operator, http.MethodGet, item+"/local"+locality, "", nil)
+	check(local, http.StatusOK, `"r7"`)
+	if _, present, err := (ucs.Snapshot{YAML: local.Body.Bytes()}).Lookup("http.retries"); err != nil || present {
+		t.Fatalf("local export included inherited retries: found=%v err=%v", present, err)
+	}
+	effective := request(operator, http.MethodGet, item+"/effective"+locality, "", nil)
+	check(effective, http.StatusOK, `"r7"`)
+	if got, found, err := (ucs.Snapshot{YAML: effective.Body.Bytes()}).Lookup("http.retries"); err != nil || !found || got != 3 {
+		t.Fatalf("effective export lost inherited retries: %v, %v, %v", got, found, err)
+	}
+}
+
+func canonicalSource(t *testing.T, data []byte) []byte {
+	t.Helper()
+	doc, err := source.DecodeDocument(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := source.EncodeDocument(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }

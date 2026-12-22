@@ -19,14 +19,14 @@ var ErrPatchDenied = errors.New("override change outside granted scope")
 // explicit leaf, including those removed by deleting an ancestor. A nil result
 // indicates that no explicit override changed.
 func PatchOverrides(current, patch []byte, allows func(ucs.Selector, string) bool) ([]byte, error) {
-	if len(patch) > maxSourceBytes {
-		return nil, errors.New("override patch exceeds 1 MiB")
+	if len(patch) > MaxSourceBytes {
+		return nil, errors.New("override patch exceeds 16 MiB")
 	}
 	before, err := Parse(current, 0)
 	if err != nil {
 		return nil, err
 	}
-	value, err := decodeDocument(current, false)
+	value, err := decodeDocument(current)
 	if err != nil {
 		return nil, err
 	}
@@ -34,11 +34,11 @@ func PatchOverrides(current, patch []byte, allows func(ucs.Selector, string) boo
 	if err != nil {
 		return nil, err
 	}
-	value, err = decodeDocument(patch, true)
+	value, err = decodeDocument(patch)
 	if err != nil {
 		return nil, err
 	}
-	changes, err := object(value, "override patch", "global", "zones", "hosts")
+	changes, err := object(value, "override patch", "global", "zones", "hosts", "dcs")
 	if err != nil {
 		return nil, err
 	}
@@ -49,6 +49,27 @@ func PatchOverrides(current, patch []byte, allows func(ucs.Selector, string) boo
 	for section, depth := range map[string]int{"global": 0, "zones": 1, "hosts": 2} {
 		if err := validateOverridePatch(changes[section], depth, fields, section); err != nil {
 			return nil, err
+		}
+	}
+	if changes["dcs"] != nil {
+		dcs, err := object(changes["dcs"], "dcs")
+		if err != nil {
+			return nil, err
+		}
+		for dc, value := range dcs {
+			if value == nil {
+				continue
+			}
+			path := "dcs." + dc
+			scope, err := object(value, path, "values", "zones", "hosts")
+			if err != nil {
+				return nil, err
+			}
+			for section, depth := range map[string]int{"values": 0, "zones": 1, "hosts": 2} {
+				if err := validateOverridePatch(scope[section], depth, fields, path+"."+section); err != nil {
+					return nil, err
+				}
+			}
 		}
 	}
 	overrides, _ := root["overrides"].(map[string]any)
@@ -88,7 +109,7 @@ func PatchOverrides(current, patch []byte, allows func(ucs.Selector, string) boo
 		return nil, err
 	}
 	var replacement yaml.Node
-	if err := replacement.Encode(root["overrides"]); err != nil {
+	if err := replacement.Encode(preserveYAMLTypes(root["overrides"])); err != nil {
 		return nil, err
 	}
 	body := document.Content[0]
@@ -161,11 +182,14 @@ func mergePatch(target, patch map[string]any) map[string]any {
 }
 
 func explicitOverrides(doc resolver.Document, selector ucs.Selector) map[string]any {
+	local := doc.Locality(selector.DC)
 	switch {
 	case selector.Host != "":
-		return doc.Hosts[selector.Zone][selector.Host]
+		return local.Hosts[selector.Zone][selector.Host]
 	case selector.Zone != "":
-		return doc.Zones[selector.Zone]
+		return local.Zones[selector.Zone]
+	case selector.DC != "":
+		return local.Values
 	default:
 		return doc.Global
 	}
@@ -174,7 +198,9 @@ func explicitOverrides(doc resolver.Document, selector ucs.Selector) map[string]
 func changedClasses(fields map[string]field, old, next map[string]any) map[string]struct{} {
 	classes := make(map[string]struct{})
 	for key, field := range fields {
-		if reflect.DeepEqual(old[key], next[key]) {
+		previousValue, hadPrevious := old[key]
+		currentValue, hasCurrent := next[key]
+		if hadPrevious == hasCurrent && reflect.DeepEqual(previousValue, currentValue) {
 			continue
 		}
 		if field.kind == "object" {
@@ -183,7 +209,7 @@ func changedClasses(fields map[string]field, old, next map[string]any) map[strin
 			for class := range changedClasses(field.children, previous, current) {
 				classes[class] = struct{}{}
 			}
-		} else if !equalOverride(old[key], next[key]) {
+		} else if hadPrevious != hasCurrent || !equalOverride(previousValue, currentValue) {
 			classes[field.class] = struct{}{}
 		}
 	}

@@ -11,6 +11,7 @@ import (
 
 	store "feanor/ucs/internal/store/mongo"
 	"feanor/ucs/internal/store/mongo/driver"
+	"feanor/ucs/source"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/event"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -117,7 +118,14 @@ func TestReplicaSet(t *testing.T) {
 		t.Fatal("invalid source accepted")
 	}
 	winner := race(m, other, 2)
-	v2 := winner.candidate.YAML
+	document, err := source.DecodeDocument(winner.candidate.YAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2, err := source.EncodeDocument(document)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if current, err := r.Current(ctx, m.Application); err != nil || current.Number != 2 || current.Actor != winner.candidate.Actor || !bytes.Equal(current.YAML, v2) {
 		t.Fatalf("head differs from winning update at revision %d: %v", current.Number, err)
 	}
@@ -125,6 +133,12 @@ func TestReplicaSet(t *testing.T) {
 	publish(3)
 	if err := db.Collection("heads").FindOne(ctx, bson.M{"_id": m.Application, "is_deleted": true}).Err(); err != nil {
 		t.Fatalf("expected flagged application head: %v", err)
+	}
+	if err := db.Collection("config_fragments").FindOne(ctx, bson.M{
+		"application_id": m.Application, "scope_id": "legacy/zone/dc1/server/worker-01",
+		"fragment": "http", "is_deleted": true, "data.timeoutMs": 500,
+	}).Err(); err != nil {
+		t.Fatalf("expected soft-deleted fragment with native BSON values: %v", err)
 	}
 	if _, err := r.Current(ctx, m.Application); !errors.Is(err, store.ErrMissing) {
 		t.Fatalf("deleted current: %v", err)
@@ -136,10 +150,10 @@ func TestReplicaSet(t *testing.T) {
 	if _, err := r.Version(ctx, m.Application, 2); !errors.Is(err, store.ErrMissing) {
 		t.Fatalf("expected pruned revision: %v", err)
 	}
-	var pruned store.Revision
+	var pruned bson.Raw
 	if err := db.Collection("revisions").FindOne(ctx, bson.M{
 		"application": m.Application, "number": 2, "is_deleted": true,
-	}).Decode(&pruned); err != nil || !bytes.Equal(pruned.YAML, v2) {
+	}).Decode(&pruned); err != nil || pruned.Lookup("source", "schema").Type != bson.TypeEmbeddedDocument || pruned.Lookup("yaml").Type != 0 {
 		t.Fatalf("expected flagged revision with its original payload: %v", err)
 	}
 	versions, err := r.ListVersions(ctx, m.Application)

@@ -11,6 +11,7 @@ import (
 // Host requires Zone. Empty Zone selects application-wide settings.
 type Selector struct {
 	Application string
+	DC          string
 	Zone        string
 	Host        string
 }

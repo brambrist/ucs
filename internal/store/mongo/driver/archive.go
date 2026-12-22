@@ -65,8 +65,12 @@ func (t *transaction) exportNamespace() (store.ArchiveSnapshot, error) {
 	}
 	defer revisions.Close(t.ctx)
 	for revisions.Next(t.ctx) {
-		var revision store.Revision
-		if err := revisions.Decode(&revision); err != nil {
+		var record storedRevision
+		if err := revisions.Decode(&record); err != nil {
+			return snapshot, err
+		}
+		revision, err := record.render()
+		if err != nil {
 			return snapshot, err
 		}
 		remaining -= len(revision.YAML) + len(revision.Actor) + len(revision.Application) + 64
@@ -96,9 +100,22 @@ func (a *Adapter) RestoreNamespace(ctx context.Context, snapshot store.ArchiveSn
 		}
 		// Put revisions before heads so change-stream readers can resolve heads
 		// as soon as the committed head events become visible.
+		heads := make(map[string]store.ArchiveHead, len(snapshot.Heads))
+		for _, head := range snapshot.Heads {
+			heads[head.Application] = head
+		}
 		for _, revision := range snapshot.Revisions {
-			if err := tx.InsertRevision(revision); err != nil {
+			record, err := encodeRevision(revision)
+			if err != nil {
 				return err
+			}
+			if err := t.insertStoredRevision(record); err != nil {
+				return err
+			}
+			if head, ok := heads[revision.Application]; ok && head.Number == revision.Number {
+				if err := t.replaceFragments(revision, record.Source); err != nil {
+					return err
+				}
 			}
 		}
 		for _, head := range snapshot.Heads {

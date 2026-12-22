@@ -1,8 +1,8 @@
 # UCS · Unified Configuration Service
 
-UCS gives each application a versioned YAML configuration selected by application, zone (DC), and host. Go applications can embed a reader. The stand-alone design gives other applications the same resolved values through a localhost REST API or an atomically updated file.
+UCS gives each application a versioned YAML configuration selected by application, DC, zone, and host. Go applications can embed a reader. The stand-alone design gives other applications the same resolved values through a localhost REST API or an atomically updated file.
 
-**Project status.** The Go reader contract, YAML source reader, retry policy, property resolver, startup cache primitives, and structured logger have unit tests. The MongoDB adapter and embedded reader support replica-set transactions and live subscriptions. The stand-alone read server, remote Go reader and agent are implemented. The administration API and CLI are planned milestones. [Implementation sequence](specs/001-unified-config/tasks.md)
+**Project status.** The Go reader contract, YAML source reader, retry policy, property resolver, startup cache primitives, and structured logger have unit tests. The MongoDB adapter and embedded reader support replica-set transactions and live subscriptions. UCS includes a stand-alone read server, remote Go reader, agent, administration API, and CLI. [Implementation sequence](specs/001-unified-config/tasks.md)
 
 ## Run the project checks
 
@@ -16,7 +16,13 @@ go vet ./...
 
 ## How a server inherits configuration
 
-Each YAML source document defines typed keys, required defaults, optional descriptions, and overrides. Resolution applies defaults, then global, zone, and host overrides. Each supplied leaf replaces the previous value. Omitted properties inherit, including siblings inside the same object. Explicit values such as zero and false are preserved.
+Each YAML source document defines typed keys, required defaults, optional descriptions, and overrides. Resolution applies defaults, then global, DC, zone, and host overrides. Each supplied leaf replaces the previous value. Omitted properties inherit, including siblings inside the same object. Explicit values such as zero and false are preserved.
+
+A resolved YAML mapping can contain both parameters and nested mappings. UCS
+preserves strings, integers, floats, booleans, sequences, and explicit null
+values. Declare a parameter with `nullable: true` to allow a null default or
+full-source override. A null in an override PATCH removes the override and
+restores inheritance.
 
 The checkout example produces these effective values. A host selector always includes its zone. [Complete source YAML](specs/001-unified-config/examples/checkout.yaml) · [Resolved worker file](specs/001-unified-config/examples/worker-01.resolved.yaml)
 
@@ -33,6 +39,10 @@ Updating the DC retry count changes the value inherited by worker-01 while prese
 For a local source document, read the YAML bytes and pass them to `source.Parse(data, revision)` from `feanor/ucs/source`. It validates all scopes and returns an immutable `ucs.Reader`. Supply the revision associated with those bytes. The checkout fixture can be exercised with `go test ./source -run TestCheckout -v`. [Source reader](source/source.go)
 
 The following application function accepts a reader supplied by the caller. It returns a snapshot containing the application revision and caller-owned YAML bytes. The retry policy defaults to three attempts, 600 ms per attempt, and two seconds overall. An earlier caller deadline takes precedence. [Reader contract](client.go) · [Read policy](read_policy.go)
+
+Use `snapshot.Lookup("application.runtime.worker.tags[0]")` to read a value by
+dot-separated path and zero-based sequence index. The returned `found` flag
+distinguishes a present null from a missing property.
 
 ```go
 package checkout
@@ -78,6 +88,62 @@ if err != nil {
 
 ## Stand-alone usage
 
+Build the server and CLI and set the MongoDB replica-set URI. This example uses the local test fixture. Set `--database` to the namespace you want to serve. [MongoDB test fixture](internal/store/mongo/compose.test.yaml)
+
+```sh
+go build -o bin/ucsd ./cmd/ucsd
+go build -o bin/ucsctl ./cmd/ucsctl
+export UCS_MONGO_URI='mongodb://127.0.0.1:27018/?replicaSet=ucs-test'
+```
+
+### Read any selector
+
+Use an all-selector bearer token to serve every application and leaf in the database. Choose the selector in the request URL. Run the server and curl in separate terminals with the same token value.
+
+```sh
+export UCS_READ_ALL_TOKEN="$(openssl rand -hex 32)"
+env -u UCS_READ_TOKEN -u UCS_ADMIN_TOKEN bin/ucsd server \
+  --database ucs --listen 127.0.0.1:8080
+```
+
+```sh
+curl --fail-with-body --silent --show-error \
+  -H "Authorization: Bearer $UCS_READ_ALL_TOKEN" \
+  'http://127.0.0.1:8080/v1/config/topology-prefill?dc=dc01&zone=dev&host=srv-0002'
+```
+
+### Read with a scoped workload token
+
+Use `UCS_READ_TOKEN` to grant an exact selector. Include `--dc` for a DC-qualified selector. To grant several exact selectors, pass `--read-selectors selectors.json` in place of the selector flags. [Selector file format](cmd/ucsd/README.md)
+
+```sh
+export UCS_READ_TOKEN="$(openssl rand -hex 32)"
+env -u UCS_READ_ALL_TOKEN -u UCS_ADMIN_TOKEN bin/ucsd server \
+  --database ucs --listen 127.0.0.1:8080 \
+  --application topology-prefill --dc dc01 --zone dev --host srv-0002
+```
+
+Send `UCS_READ_TOKEN` as the bearer credential and use the exact selector in the request URL.
+
+### Enable source uploads and edits
+
+Set a distinct `UCS_ADMIN_TOKEN` and choose the application it can administer with `--admin-application`. The read token and admin token have independent scopes. Use the same admin token in the terminal running `ucsctl`.
+
+```sh
+export UCS_READ_ALL_TOKEN="$(openssl rand -hex 32)"
+export UCS_ADMIN_TOKEN="$(openssl rand -hex 32)"
+env -u UCS_READ_TOKEN bin/ucsd server \
+  --database ucs --listen 127.0.0.1:8080 \
+  --admin-application checkout --admin-actor operator
+```
+
+```sh
+export UCS_ADMIN_URL='http://127.0.0.1:8080'
+bin/ucsctl upload specs/001-unified-config/examples/checkout.yaml --create
+```
+
+### Run an agent
+
 The UCS agent runs alongside the consuming application and fetches its resolved YAML. In HTTP mode, start the agent against the zone service, then query it from another terminal. Each request supplies its own selector.
 
 ```sh
@@ -96,7 +162,7 @@ ucsd agent --upstream https://ucs.dc1.example \
   --output /run/checkout/config.yaml
 ```
 
-## Administration and backups (planned)
+## Administration and backups
 
 DevOps operators use `ucsctl` against the authenticated administrative API. Create an application from its source YAML, download it for editing, and upload the change using the current head ETag. The sample update assumes the observed ETag was `"r12"`. A concurrent write causes the update to fail its precondition.
 
@@ -120,6 +186,6 @@ The deployment design uses an active-active UCS tier with at least three ready i
 | --- | --- |
 | Module root | Public Go types, read policy, and their tests |
 | [internal](internal) | Resolver, cache, logging, and packages reserved for MongoDB, administration, and the agent |
-| [cmd/ucsd](cmd/ucsd/README.md) and [cmd/ucsctl](cmd/ucsctl/README.md) | Server and agent entry point, plus the planned DevOps CLI |
+| [cmd/ucsd](cmd/ucsd/README.md) and [cmd/ucsctl](cmd/ucsctl/README.md) | Server, agent, and administration CLI |
 | [Behavioral specification](specs/001-unified-config/spec.md) | YAML model, inheritance, revision retention, and consistency |
 | [Acceptance scenarios](specs/001-unified-config/acceptance.md) | Correctness, failover, and load-test criteria |

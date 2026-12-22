@@ -26,14 +26,29 @@ func (s *Source) Application() string { return s.application }
 // YAML returns a copy of the complete source, including defaults and descriptions.
 func (s *Source) YAML() []byte { return bytes.Clone(s.raw) }
 
-const maxSourceBytes = 1 << 20
+// DecodeDocument decodes a source document into YAML's native Go value types.
+func DecodeDocument(data []byte) (map[string]any, error) {
+	value, err := decodeDocument(data)
+	if err != nil {
+		return nil, err
+	}
+	return object(value, "source")
+}
+
+// EncodeDocument renders a native source document as YAML.
+func EncodeDocument(document map[string]any) ([]byte, error) {
+	return yaml.Marshal(preserveYAMLTypes(copyYAMLValue(document)))
+}
+
+// MaxSourceBytes bounds source YAML read and upload size.
+const MaxSourceBytes = 16 << 20
 
 // Parse validates all scopes, including scopes that have no active reader.
 func Parse(data []byte, revision uint64) (*Source, error) {
-	if len(data) > maxSourceBytes {
-		return nil, fmt.Errorf("source exceeds 1 MiB")
+	if len(data) > MaxSourceBytes {
+		return nil, fmt.Errorf("source exceeds 16 MiB")
 	}
-	value, err := decodeDocument(data, false)
+	value, err := decodeDocument(data)
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +91,7 @@ func (s *Source) Resolve(ctx context.Context, selector ucs.Selector) (ucs.Snapsh
 	if err != nil {
 		return ucs.Snapshot{}, err
 	}
-	data, err := yaml.Marshal(v)
+	data, err := yaml.Marshal(preserveYAMLTypes(v))
 	if err != nil {
 		return ucs.Snapshot{}, err
 	}
@@ -86,7 +101,7 @@ func (s *Source) Resolve(ctx context.Context, selector ucs.Selector) (ucs.Snapsh
 	return ucs.Snapshot{Revision: s.revision, YAML: data}, nil
 }
 
-func decodeDocument(data []byte, allowNull bool) (any, error) {
+func decodeDocument(data []byte) (any, error) {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	var doc yaml.Node
 	if err := decoder.Decode(&doc); err != nil {
@@ -96,10 +111,10 @@ func decodeDocument(data []byte, allowNull bool) (any, error) {
 	if err := decoder.Decode(&extra); err != io.EOF {
 		return nil, fmt.Errorf("expected exactly one YAML document")
 	}
-	return decode(doc.Content[0], allowNull)
+	return decode(doc.Content[0])
 }
 
-func decode(n *yaml.Node, allowNull bool) (any, error) {
+func decode(n *yaml.Node) (any, error) {
 	switch n.ShortTag() {
 	case "!!map":
 		if n.Kind != yaml.MappingNode {
@@ -114,7 +129,7 @@ func decode(n *yaml.Node, allowNull bool) (any, error) {
 			if _, ok := m[key.Value]; ok {
 				return nil, fmt.Errorf("line %d: duplicate key %q", key.Line, key.Value)
 			}
-			v, err := decode(n.Content[i+1], allowNull)
+			v, err := decode(n.Content[i+1])
 			if err != nil {
 				return nil, err
 			}
@@ -127,7 +142,7 @@ func decode(n *yaml.Node, allowNull bool) (any, error) {
 		}
 		a := make([]any, 0, len(n.Content))
 		for _, c := range n.Content {
-			v, err := decode(c, false)
+			v, err := decode(c)
 			if err != nil {
 				return nil, err
 			}
@@ -135,7 +150,7 @@ func decode(n *yaml.Node, allowNull bool) (any, error) {
 		}
 		return a, nil
 	case "!!null":
-		if allowNull && n.Kind == yaml.ScalarNode {
+		if n.Kind == yaml.ScalarNode {
 			return nil, nil
 		}
 	case "!!str", "!!int", "!!float", "!!bool":
@@ -152,12 +167,21 @@ func decode(n *yaml.Node, allowNull bool) (any, error) {
 // Selectors enumerates the explicit views needed by server warmup.
 func (s *Source) Selectors() []ucs.Selector {
 	keys := []ucs.Selector{{Application: s.application}}
-	for zone := range s.values.Zones {
-		keys = append(keys, ucs.Selector{Application: s.application, Zone: zone})
+	for dc := range s.values.DCs {
+		keys = append(keys, ucs.Selector{Application: s.application, DC: dc})
+		keys = s.appendLocalSelectors(keys, dc)
 	}
-	for zone, hosts := range s.values.Hosts {
+	return s.appendLocalSelectors(keys, "")
+}
+
+func (s *Source) appendLocalSelectors(keys []ucs.Selector, dc string) []ucs.Selector {
+	local := s.values.Locality(dc)
+	for zone := range local.Zones {
+		keys = append(keys, ucs.Selector{Application: s.application, DC: dc, Zone: zone})
+	}
+	for zone, hosts := range local.Hosts {
 		for host := range hosts {
-			keys = append(keys, ucs.Selector{Application: s.application, Zone: zone, Host: host})
+			keys = append(keys, ucs.Selector{Application: s.application, DC: dc, Zone: zone, Host: host})
 		}
 	}
 	return keys

@@ -4,7 +4,7 @@
 
 The Go contract is [ucs.Reader](../../client.go). A successful Resolve returns immutable-by-convention YAML bytes owned by the caller and the application revision. Map missing, invalid selector and unavailable to distinct Go errors. Honor context cancellation.
 
-The network read contract is GET /v1/config/{application}?zone=dc1&host=worker-01. Return application/yaml and an ETag identifying the selected representation and revision. Accept If-None-Match and return 304 for an unchanged result. Return 400 for invalid selectors, 404 for missing applications and 503 for unavailable data. Scope workload credentials to their allowed applications and selectors. Apply the same restrictions when the agent forwards requests.
+The network read contract is GET /v1/config/{application}?zone=dc1&host=worker-01. For explicit DCs use `?dc=east&zone=dev&host=worker-01`. A DC-only read supplies just `dc`. Return application/yaml and an ETag identifying the selected representation and revision. Accept If-None-Match and return 304 for an unchanged result. Return 400 for invalid selectors, 404 for missing applications and 503 for unavailable data. Scope workload credentials to their allowed applications and selectors. Apply the same restrictions when the agent forwards requests.
 
 Agent invocations:
 

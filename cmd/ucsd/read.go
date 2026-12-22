@@ -54,6 +54,7 @@ func readSelectorGrants(path string) (map[ucs.Selector]struct{}, error) {
 	return scopes, nil
 }
 
+// A nil scope map permits every selector after authentication.
 func readHandlerWithScopes(reader ucs.Reader, scopes map[ucs.Selector]struct{}, token string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
@@ -84,18 +85,18 @@ func readHandlerWithScopes(reader ucs.Reader, scopes map[ucs.Selector]struct{}, 
 			return
 		}
 		query, err := url.ParseQuery(r.URL.RawQuery)
-		selector := ucs.Selector{Application: r.PathValue("application"), Zone: query.Get("zone"), Host: query.Get("host")}
-		if err != nil || len(query["zone"]) > 1 || len(query["host"]) > 1 || strings.Contains(selector.Application, "/") || selector.Validate() != nil {
+		selector := ucs.Selector{Application: r.PathValue("application"), DC: query.Get("dc"), Zone: query.Get("zone"), Host: query.Get("host")}
+		if err != nil || len(query["dc"]) > 1 || len(query["zone"]) > 1 || len(query["host"]) > 1 || strings.Contains(selector.Application, "/") || selector.Validate() != nil {
 			http.Error(w, "invalid selector", http.StatusBadRequest)
 			return
 		}
 		for name := range query {
-			if name != "zone" && name != "host" {
+			if name != "dc" && name != "zone" && name != "host" {
 				http.Error(w, "invalid selector parameter", http.StatusBadRequest)
 				return
 			}
 		}
-		if _, allowed := scopes[selector]; token != "" && !allowed {
+		if _, allowed := scopes[selector]; token != "" && scopes != nil && !allowed {
 			http.Error(w, "selector outside credential scope", http.StatusForbidden)
 			return
 		}

@@ -17,16 +17,18 @@ import (
 type Adapter struct {
 	db                          *mongo.Database
 	heads, revisions, namespace *mongo.Collection
+	scopes, fragments           *mongo.Collection
 }
 
 // New uses the caller's client and connection pool. Setup is a separate
 // administrative step so read-only clients need no DDL permissions.
 func New(db *mongo.Database) *Adapter {
-	return &Adapter{db: db, heads: db.Collection("heads"), revisions: db.Collection("revisions"), namespace: db.Collection("namespace")}
+	return &Adapter{db: db, heads: db.Collection("heads"), revisions: db.Collection("revisions"), namespace: db.Collection("namespace"),
+		scopes: db.Collection("config_scopes"), fragments: db.Collection("config_fragments")}
 }
 
 func (a *Adapter) Setup(ctx context.Context) error {
-	for _, name := range []string{a.heads.Name(), a.revisions.Name(), a.namespace.Name()} {
+	for _, name := range []string{a.heads.Name(), a.revisions.Name(), a.namespace.Name(), a.scopes.Name(), a.fragments.Name()} {
 		err := a.db.CreateCollection(ctx, name)
 		var server mongo.ServerError
 		if err != nil && !(errors.As(err, &server) && server.HasErrorCode(48)) {
@@ -35,6 +37,13 @@ func (a *Adapter) Setup(ctx context.Context) error {
 	}
 	_, err := a.revisions.Indexes().CreateOne(ctx, mongo.IndexModel{
 		Keys:    bson.D{{Key: "application", Value: 1}, {Key: "number", Value: 1}},
+		Options: options.Index().SetUnique(true),
+	})
+	if err != nil {
+		return err
+	}
+	_, err = a.fragments.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys:    bson.D{{Key: "application_id", Value: 1}, {Key: "scope_id", Value: 1}, {Key: "fragment", Value: 1}},
 		Options: options.Index().SetUnique(true),
 	})
 	return err
@@ -111,12 +120,15 @@ func (t *transaction) Head(app string) (store.Head, error) {
 }
 
 func (t *transaction) Revision(app string, number int64) (store.Revision, error) {
-	var v store.Revision
+	var v storedRevision
 	err := t.revisions.FindOne(t.ctx, bson.M{"application": app, "number": number, "is_deleted": bson.M{"$ne": true}}).Decode(&v)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return store.Revision{}, store.ErrMissing
 	}
-	return v, err
+	if err != nil {
+		return store.Revision{}, err
+	}
+	return v.render()
 }
 
 func (t *transaction) ListRevisions(app string) ([]store.RevisionMetadata, error) {
@@ -154,7 +166,23 @@ func (t *transaction) AdvanceHead(app string, expected int64, next store.Head) e
 }
 
 func (t *transaction) InsertRevision(v store.Revision) error {
-	_, err := t.revisions.InsertOne(t.ctx, v)
+	record, err := encodeRevision(v)
+	if err != nil {
+		return err
+	}
+	if err := t.insertStoredRevision(record); err != nil {
+		return err
+	}
+	return t.replaceFragments(v, record.Source)
+}
+
+func (t *transaction) insertStoredRevision(record storedRevision) error {
+	if record.Source != nil {
+		if err := checkBSONSize(record); err != nil {
+			return err
+		}
+	}
+	_, err := t.revisions.InsertOne(t.ctx, record)
 	return err
 }
 
@@ -185,7 +213,7 @@ func (t *transaction) scan(visit func(store.Revision) error) error {
 		if err := cursor.Decode(&h); err != nil {
 			return err
 		}
-		v, err := t.Revision(h.Application, h.Number)
+		v, err := t.CurrentRevision(h.Application, h.Number)
 		if err != nil {
 			return err
 		}

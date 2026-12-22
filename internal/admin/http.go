@@ -19,6 +19,7 @@ import (
 // OverrideGrant authorizes one class at one exact locality.
 type OverrideGrant struct {
 	Class string `json:"class"`
+	DC    string `json:"dc,omitempty"`
 	Zone  string `json:"zone,omitempty"`
 	Host  string `json:"host,omitempty"`
 }
@@ -44,6 +45,7 @@ func RegisterSourceRoutes(mux *http.ServeMux, repo *store.Repository, applicatio
 			handle(w, r)
 		}
 	}
+	registerLocalRoutes(mux, repo, application, actor, grants, authorize)
 	mux.HandleFunc("POST /admin/v1/applications", authorize(true, false, func(w http.ResponseWriter, r *http.Request) {
 		tags := r.Header.Values("If-None-Match")
 		if len(tags) == 0 {
@@ -110,7 +112,7 @@ func RegisterSourceRoutes(mux *http.ServeMux, repo *store.Repository, applicatio
 				return
 			}
 			body, err = source.PatchOverrides(current.YAML, body, func(selector ucs.Selector, class string) bool {
-				return grants == nil || slices.Contains(grants, OverrideGrant{Class: class, Zone: selector.Zone, Host: selector.Host})
+				return grants == nil || slices.Contains(grants, OverrideGrant{Class: class, DC: selector.DC, Zone: selector.Zone, Host: selector.Host})
 			})
 			if errors.Is(err, source.ErrPatchDenied) {
 				http.Error(w, "patch outside credential scope", http.StatusForbidden)
@@ -138,6 +140,21 @@ func RegisterSourceRoutes(mux *http.ServeMux, repo *store.Repository, applicatio
 	}
 	mux.HandleFunc("PUT /admin/v1/applications/{app}", authorize(false, false, write))
 	mux.HandleFunc("PATCH /admin/v1/applications/{app}", authorize(false, true, write))
+	mux.HandleFunc("POST /admin/v1/applications/{app}/rollback/{revision}", authorize(false, false, func(w http.ResponseWriter, r *http.Request) {
+		current := readIfMatch(w, r)
+		if current == 0 {
+			return
+		}
+		raw := r.PathValue("revision")
+		target, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || target <= 0 || raw != strconv.FormatInt(target, 10) {
+			http.Error(w, "invalid target revision", http.StatusBadRequest)
+			return
+		}
+		publish(w, r, repo, store.Mutation{
+			Application: application, Actor: actor, Operation: store.Rollback, Expected: current, Target: target,
+		}, http.StatusNoContent, "")
+	}))
 	mux.HandleFunc("DELETE /admin/v1/applications/{app}", authorize(false, false, func(w http.ResponseWriter, r *http.Request) {
 		revision := readIfMatch(w, r)
 		if revision == 0 {
@@ -181,6 +198,18 @@ func publish(w http.ResponseWriter, r *http.Request, repo *store.Repository, mut
 	next, err := repo.Publish(r.Context(), mutation)
 	if errors.Is(err, store.ErrConflict) {
 		http.Error(w, "revision precondition failed", http.StatusPreconditionFailed)
+		return
+	}
+	if errors.Is(err, store.ErrInvalidStorage) {
+		http.Error(w, "configuration cannot be stored as BSON", http.StatusUnprocessableEntity)
+		return
+	}
+	if errors.Is(err, store.ErrMissing) {
+		http.Error(w, "target revision missing", http.StatusNotFound)
+		return
+	}
+	if errors.Is(err, store.ErrTombstone) {
+		http.Error(w, "cannot roll back to a tombstone", http.StatusUnprocessableEntity)
 		return
 	}
 	if err != nil {
@@ -231,11 +260,11 @@ func readIfMatch(w http.ResponseWriter, r *http.Request) int64 {
 }
 
 func readSourceBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, source.MaxSourceBytes))
 	if err != nil {
 		var limit *http.MaxBytesError
 		if errors.As(err, &limit) {
-			http.Error(w, "source exceeds 1 MiB", http.StatusRequestEntityTooLarge)
+			http.Error(w, "source exceeds 16 MiB", http.StatusRequestEntityTooLarge)
 		} else {
 			http.Error(w, "could not read source", http.StatusBadRequest)
 		}

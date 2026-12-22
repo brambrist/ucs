@@ -14,6 +14,7 @@ var (
 	ErrConflict            = errors.New("revision precondition failed")
 	ErrMissing             = errors.New("configuration or revision does not exist")
 	ErrTombstone           = errors.New("cannot roll back to a tombstone")
+	ErrInvalidStorage      = errors.New("configuration cannot be stored as BSON")
 	ErrCommitIndeterminate = errors.New("MongoDB commit outcome is unconfirmed")
 )
 
@@ -27,7 +28,7 @@ type Revision struct {
 	Application  string
 	Number       int64
 	Deleted      bool
-	YAML         []byte
+	YAML         []byte `bson:"yaml,omitempty"`
 	Actor        string
 	Operation    string
 	CreatedAt    time.Time
@@ -240,7 +241,13 @@ func (r *Repository) read(ctx context.Context, app string, number int64) (Revisi
 			}
 			target = h.Number
 		}
-		v, err := tx.Revision(app, target)
+		read := tx.Revision
+		if current, ok := tx.(interface {
+			CurrentRevision(string, int64) (Revision, error)
+		}); number == 0 && ok {
+			read = current.CurrentRevision
+		}
+		v, err := read(app, target)
 		if err == nil {
 			result = v
 		}

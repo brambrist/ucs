@@ -131,3 +131,112 @@ overrides:
 		t.Fatal("accepted invalid item")
 	}
 }
+
+func TestDataCenterOverrides(t *testing.T) {
+	raw := append(fixture(t, "checkout.yaml"), []byte(`  dcs:
+    east:
+      values:
+        http: {retries: 5}
+      zones:
+        dev:
+          http: {retries: 6}
+      hosts:
+        dev:
+          worker-01:
+            http: {retries: 7}
+    west:
+      values:
+        http: {retries: 8}
+`)...)
+	check := func(raw []byte, dc, zone, host string, want int) {
+		t.Helper()
+		src, err := source.Parse(raw, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := src.Resolve(context.Background(), ucs.Selector{Application: "checkout", DC: dc, Zone: zone, Host: host})
+		if err != nil {
+			t.Fatal(err)
+		}
+		http := values(t, s.YAML)["http"].(map[string]any)
+		if http["retries"] != want {
+			t.Errorf("%s/%s/%s retries = %v, want %d", dc, zone, host, http["retries"], want)
+		}
+	}
+	check(raw, "", "", "", 1)
+	check(raw, "", "dc1", "worker-01", 3)
+	check(raw, "east", "", "", 5)
+	check(raw, "east", "dev", "", 6)
+	check(raw, "east", "dev", "worker-01", 7)
+	check(raw, "east", "unknown", "worker-01", 5)
+	check(raw, "west", "dev", "worker-01", 8)
+	check(raw, "unknown", "dc1", "worker-01", 1)
+
+	patch := []byte("dcs: {east: {values: {http: {retries: 9}}}}")
+	if _, err := source.PatchOverrides(raw, patch, func(s ucs.Selector, _ string) bool {
+		return s.DC == "west"
+	}); !errors.Is(err, source.ErrPatchDenied) {
+		t.Fatalf("cross-DC patch returned %v", err)
+	}
+	updated, err := source.PatchOverrides(raw, patch, func(s ucs.Selector, class string) bool {
+		return s == (ucs.Selector{Application: "checkout", DC: "east"}) && class == "system"
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(updated, "east", "unknown", "worker-01", 9)
+	check(updated, "east", "dev", "worker-01", 7)
+}
+
+func TestTreePreservesParameterTypes(t *testing.T) {
+	raw := []byte(`apiVersion: ucs/v1
+application: example
+schema:
+  branch:
+    type: object
+    default: {name: sample, nested: {timeout: 30.0, tags: [primary, {port: 42, "a.b": true}, null], description: null}}
+    properties:
+      name: {type: string, class: business, default: sample}
+      nested:
+        type: object
+        default: {timeout: 30.0, tags: [primary, {port: 42, "a.b": true}, null], description: null}
+        properties:
+          timeout: {type: number, class: system, default: 30.0}
+          tags: {type: array, items: {type: any}, class: business, default: [primary, {port: 42, "a.b": true}, null]}
+          description: {type: string, nullable: true, class: business, default: null}
+overrides:
+  global:
+    branch:
+      nested: {description: enabled}
+  zones:
+    dev:
+      branch:
+        nested: {description: null}
+`)
+	src, err := source.Parse(raw, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := src.Resolve(context.Background(), ucs.Selector{Application: "example", Zone: "dev"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]any{
+		"branch.name": "sample", "branch.nested.timeout": 30.0,
+		"branch.nested.tags[0]": "primary", "branch.nested.tags[1].port": 42,
+		`branch.nested.tags[1]["a.b"]`: true,
+		"branch.nested.tags[2]":        nil, "branch.nested.description": nil,
+	} {
+		got, found, err := snapshot.Lookup(path)
+		if err != nil || !found || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s = %#v, %v, %v; want %#v", path, got, found, err, want)
+		}
+	}
+	if _, found, err := snapshot.Lookup("branch.nested.tags[3]"); found || err != nil {
+		t.Fatalf("out-of-range lookup returned found=%v, err=%v", found, err)
+	}
+	patch := []byte("zones: {dev: {branch: {nested: {description: null}}}}")
+	if _, err := source.PatchOverrides(raw, patch, func(ucs.Selector, string) bool { return false }); !errors.Is(err, source.ErrPatchDenied) {
+		t.Fatalf("removing explicit null outside a grant returned %v", err)
+	}
+}

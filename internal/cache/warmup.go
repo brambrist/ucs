@@ -107,6 +107,10 @@ func (set *WarmSet) Lookup(s ucs.Selector) (ucs.Snapshot, bool) {
 		s.Zone = ""
 		v, ok = set.entries[s]
 	}
+	if set.all && !ok && s.DC != "" {
+		s.DC = ""
+		v, ok = set.entries[s]
+	}
 	v.YAML = bytes.Clone(v.YAML)
 	return v, ok
 }

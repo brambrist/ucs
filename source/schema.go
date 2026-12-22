@@ -26,6 +26,7 @@ type field struct {
 	kind     string
 	class    string
 	item     string
+	nullable bool
 	children map[string]field
 }
 
@@ -47,12 +48,21 @@ func parseFields(v any, path string) (map[string]field, map[string]any, error) {
 }
 
 func parseField(v any, path string) (field, any, error) {
-	m, err := object(v, path, "type", "default", "description", "properties", "class", "items")
+	m, err := object(v, path, "type", "default", "description", "properties", "class", "items", "nullable")
 	if err != nil {
 		return field{}, nil, err
 	}
 	kind, _ := m["type"].(string)
 	f := field{kind: kind}
+	if !slices.Contains([]string{"object", "array", "boolean", "string", "number", "integer"}, kind) {
+		return f, nil, fmt.Errorf("%s: unsupported type %q", path, kind)
+	}
+	if nullable, ok := m["nullable"]; ok {
+		f.nullable, ok = nullable.(bool)
+		if !ok || kind == "object" {
+			return f, nil, fmt.Errorf("%s: nullable must be a boolean on a parameter", path)
+		}
+	}
 	if desc, ok := m["description"]; ok {
 		if _, ok := desc.(string); !ok {
 			return f, nil, fmt.Errorf("%s.description: expected string", path)
@@ -91,7 +101,7 @@ func parseField(v any, path string) (field, any, error) {
 				return f, nil, err
 			}
 			f.item, _ = item["type"].(string)
-			if !slices.Contains([]string{"integer", "number", "boolean", "string"}, f.item) {
+			if !slices.Contains([]string{"integer", "number", "boolean", "string", "any"}, f.item) {
 				return f, nil, fmt.Errorf("%s: invalid array item type", path)
 			}
 		}
@@ -103,6 +113,9 @@ func parseField(v any, path string) (field, any, error) {
 }
 
 func (f field) check(v any, path string) error {
+	if f.kind == "any" || (v == nil && f.nullable) {
+		return nil
+	}
 	switch f.kind {
 	case "object":
 		m, err := object(v, path)
@@ -152,7 +165,7 @@ func (f field) check(v any, path string) error {
 }
 
 func parseOverrides(d *resolver.Document, fields map[string]field, v any) error {
-	m, err := object(v, "overrides", "global", "zones", "hosts")
+	m, err := object(v, "overrides", "global", "zones", "hosts", "dcs")
 	if err != nil {
 		return err
 	}
@@ -163,26 +176,62 @@ func parseOverrides(d *resolver.Document, fields map[string]field, v any) error 
 		}
 		d.Global = v.(map[string]any)
 	}
-	if v, ok := m["zones"]; ok {
-		d.Zones, err = parseScopes(root, v, "overrides.zones")
-		if err != nil {
-			return err
-		}
+	legacy, err := parseLocality(root, m, "overrides")
+	if err != nil {
+		return err
 	}
-	if v, ok := m["hosts"]; ok {
-		zones, err := object(v, "overrides.hosts")
+	d.Zones, d.Hosts = legacy.Zones, legacy.Hosts
+	if v, ok := m["dcs"]; ok {
+		dcs, err := object(v, "overrides.dcs")
 		if err != nil {
 			return err
 		}
-		d.Hosts = make(map[string]map[string]map[string]any, len(zones))
-		for zone, hosts := range zones {
-			d.Hosts[zone], err = parseScopes(root, hosts, "overrides.hosts."+zone)
+		d.DCs = make(map[string]resolver.DataCenter, len(dcs))
+		for name, value := range dcs {
+			path := "overrides.dcs." + name
+			scope, err := object(value, path, "values", "zones", "hosts")
 			if err != nil {
 				return err
 			}
+			dc, err := parseLocality(root, scope, path)
+			if err != nil {
+				return err
+			}
+			if values, ok := scope["values"]; ok {
+				if err := root.check(values, path+".values"); err != nil {
+					return err
+				}
+				dc.Values = values.(map[string]any)
+			}
+			d.DCs[name] = dc
 		}
 	}
 	return nil
+}
+
+func parseLocality(root field, scope map[string]any, path string) (resolver.DataCenter, error) {
+	var local resolver.DataCenter
+	var err error
+	if v, ok := scope["zones"]; ok {
+		local.Zones, err = parseScopes(root, v, path+".zones")
+		if err != nil {
+			return local, err
+		}
+	}
+	if v, ok := scope["hosts"]; ok {
+		zones, err := object(v, path+".hosts")
+		if err != nil {
+			return local, err
+		}
+		local.Hosts = make(map[string]map[string]map[string]any, len(zones))
+		for zone, hosts := range zones {
+			local.Hosts[zone], err = parseScopes(root, hosts, path+".hosts."+zone)
+			if err != nil {
+				return local, err
+			}
+		}
+	}
+	return local, nil
 }
 
 func parseScopes(root field, v any, path string) (map[string]map[string]any, error) {

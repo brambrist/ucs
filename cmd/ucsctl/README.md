@@ -14,8 +14,9 @@ bin/ucsctl download checkout --revision 10 --out previous.yaml
 
 Upload sends the full YAML source. Create requires a missing application.
 Conditional replacement requires the current ETag. Upload and download report
-the returned ETag as JSON on stderr. Download writes the original YAML bytes to
-stdout by default or atomically replaces the requested output file.
+the returned ETag as JSON on stderr. Download renders the stored source as
+YAML and writes it to stdout by default or atomically replaces the requested
+output file. Comments, formatting, and key order may change after storage.
 
 ## Archive recovery
 

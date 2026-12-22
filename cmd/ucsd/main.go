@@ -22,6 +22,7 @@ import (
 	"feanor/ucs/internal/logging"
 	store "feanor/ucs/internal/store/mongo"
 	"feanor/ucs/internal/store/mongo/driver"
+
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
@@ -40,8 +41,11 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	if len(args) > 0 && args[0] == "agent" {
 		return runAgent(ctx, args[1:], logger)
 	}
+	if len(args) > 0 && args[0] == "storage" {
+		return runStorage(ctx, args[1:], logger)
+	}
 	if len(args) == 0 || args[0] != "server" {
-		return errors.New("usage: ucsd server|agent [flags]")
+		return errors.New("usage: ucsd server|agent|storage [flags]")
 	}
 	flags := flag.NewFlagSet("server", flag.ContinueOnError)
 	address := flags.String("listen", "127.0.0.1:8080", "HTTP listen address")
@@ -55,6 +59,7 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	var scope ucs.Selector
 	readSelectors := flags.String("read-selectors", "", "JSON file of exact selectors allowed by UCS_READ_TOKEN")
 	flags.StringVar(&scope.Application, "application", "", "application allowed by UCS_READ_TOKEN")
+	flags.StringVar(&scope.DC, "dc", "", "data center allowed by UCS_READ_TOKEN")
 	flags.StringVar(&scope.Zone, "zone", "", "zone allowed by UCS_READ_TOKEN")
 	flags.StringVar(&scope.Host, "host", "", "host allowed by UCS_READ_TOKEN")
 	policy := ucs.DefaultReadPolicy()
@@ -70,24 +75,38 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	if flags.NArg() != 0 {
 		return errors.New("unexpected server arguments")
 	}
-	scopes := map[ucs.Selector]struct{}{scope: {}}
-	if *readSelectors == "" {
-		if err := scope.Validate(); err != nil {
-			return err
+	token, uri := os.Getenv("UCS_READ_TOKEN"), os.Getenv("UCS_MONGO_URI")
+	allToken := os.Getenv("UCS_READ_ALL_TOKEN")
+	if token == "" && allToken == "" {
+		return errors.New("set UCS_READ_ALL_TOKEN for all selectors or UCS_READ_TOKEN for scoped access")
+	}
+	if uri == "" || *database == "" {
+		return errors.New("set UCS_MONGO_URI and specify a database")
+	}
+	var scopes map[ucs.Selector]struct{}
+	switch {
+	case allToken != "":
+		if token != "" || *readSelectors != "" || scope != (ucs.Selector{}) {
+			return errors.New("UCS_READ_ALL_TOKEN cannot be combined with UCS_READ_TOKEN or selector flags")
 		}
-	} else {
+		token = allToken
+	case *readSelectors != "":
 		if scope != (ucs.Selector{}) {
-			return errors.New("read-selectors cannot be combined with application, zone or host")
+			return errors.New("read-selectors cannot be combined with application, dc, zone or host")
 		}
 		var err error
 		scopes, err = readSelectorGrants(*readSelectors)
 		if err != nil {
 			return err
 		}
-	}
-	token, uri := os.Getenv("UCS_READ_TOKEN"), os.Getenv("UCS_MONGO_URI")
-	if token == "" || uri == "" || *database == "" {
-		return errors.New("set UCS_READ_TOKEN and UCS_MONGO_URI and specify a database")
+	default:
+		if scope == (ucs.Selector{}) {
+			return errors.New("UCS_READ_TOKEN requires --application or --read-selectors; use UCS_READ_ALL_TOKEN for all selectors")
+		}
+		if err := scope.Validate(); err != nil {
+			return err
+		}
+		scopes = map[ucs.Selector]struct{}{scope: {}}
 	}
 	adminToken := os.Getenv("UCS_ADMIN_TOKEN")
 	if adminToken != "" || *adminApp != "" || *adminActor != "" || *adminGrants != "" {
@@ -134,6 +153,15 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 		_ = client.Disconnect(shutdown)
 	}()
 	db := client.Database(*database)
+	adapter := driver.New(db)
+	if adminToken != "" || restoreToken != "" {
+		setup, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err := adapter.Setup(setup)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("initialize MongoDB storage: %w", err)
+		}
+	}
 	reader, err := embedded.OpenServer(ctx, db, embedded.Options{Policy: policy, Logger: logger})
 	if err != nil {
 		return errors.New("MongoDB reader warmup failed")
@@ -141,7 +169,6 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	defer reader.Close()
 	handler := readHandlerWithScopes(reader, scopes, token)
 	if adminToken != "" || backupToken != "" || restoreToken != "" {
-		adapter := driver.New(db)
 		mux := http.NewServeMux()
 		if adminToken != "" {
 			repo, err := store.NewRepository(adapter, *retention, 5*time.Second)

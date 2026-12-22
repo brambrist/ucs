@@ -19,6 +19,7 @@ import (
 	"feanor/ucs/internal/logging"
 	store "feanor/ucs/internal/store/mongo"
 	"feanor/ucs/internal/store/mongo/driver"
+	"feanor/ucs/source"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -75,6 +76,18 @@ func TestSourceRoundTrip(t *testing.T) {
 	if err := os.WriteFile(sourcePath, fixture, 0600); err != nil {
 		t.Fatal(err)
 	}
+	canonical := func(data []byte) []byte {
+		t.Helper()
+		document, err := source.DecodeDocument(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := source.EncodeDocument(document)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
 	var stdout, stderr bytes.Buffer
 	logger := logging.New(&stderr, "ucsctl", 0)
 	call := func(want []byte, etag string, args ...string) {
@@ -99,25 +112,25 @@ func TestSourceRoundTrip(t *testing.T) {
 		}
 	}
 	call(nil, `"r1"`, "upload", sourcePath, "--create")
-	call(fixture, `"r1"`, "download", "checkout")
+	call(canonical(fixture), `"r1"`, "download", "checkout")
 
 	updated := bytes.Replace(fixture, []byte("retries: 3"), []byte("retries: 5"), 1)
 	if err := os.WriteFile(sourcePath, updated, 0600); err != nil {
 		t.Fatal(err)
 	}
 	call(nil, `"r2"`, "upload", "--if-match", `"r1"`, sourcePath)
-	call(updated, `"r2"`, "download", "checkout")
+	call(canonical(updated), `"r2"`, "download", "checkout")
 	historyPath := filepath.Join(t.TempDir(), "history.yaml")
 	call(nil, `"r1"`, "download", "--revision", "1", "checkout", "--out", historyPath)
 	history, err := os.ReadFile(historyPath)
-	if err != nil || !bytes.Equal(history, fixture) {
+	if err != nil || !bytes.Equal(history, canonical(fixture)) {
 		t.Fatalf("retained source did not round-trip: %v", err)
 	}
 	if err := run(ctx, []string{"upload", sourcePath, "--if-match", `"r1"`}, &stdout, logger); err == nil ||
 		!strings.Contains(err.Error(), "HTTP 412") {
 		t.Fatalf("stale upload error = %v, want HTTP 412", err)
 	}
-	call(updated, `"r2"`, "download", "checkout")
+	call(canonical(updated), `"r2"`, "download", "checkout")
 
 	if _, err := repo.Publish(ctx, store.Mutation{
 		Application: "checkout", Actor: "cli-test", Operation: store.Delete, Expected: 2,
@@ -129,7 +142,7 @@ func TestSourceRoundTrip(t *testing.T) {
 		t.Fatalf("tombstone download error = %v", err)
 	}
 	history, err = os.ReadFile(historyPath)
-	if err != nil || !bytes.Equal(history, fixture) {
+	if err != nil || !bytes.Equal(history, canonical(fixture)) {
 		t.Fatalf("unsuccessful download changed destination: %v", err)
 	}
 }
