@@ -291,7 +291,7 @@ func (t *transaction) CurrentRevision(app string, number int64) (store.Revision,
 func checkBSONSize(value any) error {
 	raw, err := bson.Marshal(value)
 	if err != nil {
-		return fmt.Errorf("%w: %v", store.ErrInvalidStorage, err)
+		return fmt.Errorf("%w: %w", store.ErrInvalidStorage, err)
 	}
 	if len(raw) > maxBSONDocument {
 		return fmt.Errorf("%w: configuration document exceeds 16 MiB BSON limit", store.ErrInvalidStorage)

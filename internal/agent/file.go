@@ -81,7 +81,7 @@ func publish(output string, data []byte) error {
 	if err := decoder.Decode(&doc); err != nil || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
 		return errors.New("upstream must return a YAML mapping")
 	}
-	if err := decoder.Decode(&doc); err != io.EOF {
+	if err := decoder.Decode(&doc); !errors.Is(err, io.EOF) {
 		return errors.New("upstream must return one YAML document")
 	}
 	dir := filepath.Dir(output)

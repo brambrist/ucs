@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"container/list"
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -116,7 +117,7 @@ func (c *Live) Resolve(ctx context.Context, key ucs.Selector) (ucs.Snapshot, err
 				return ucs.Snapshot{}, ctx.Err()
 			case <-f.done:
 			}
-			if f.stale || f.err == context.Canceled || f.err == context.DeadlineExceeded {
+			if f.stale || errors.Is(f.err, context.Canceled) || errors.Is(f.err, context.DeadlineExceeded) {
 				continue
 			}
 			return clone(f.value), f.err

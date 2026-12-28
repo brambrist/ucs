@@ -553,7 +553,7 @@ func testRemoteReadBudget(t *testing.T, ctx context.Context, db *mongo.Database)
 				result <- err
 			}()
 			await(t, started, "MongoDB read")
-			if test.err == context.Canceled {
+			if errors.Is(test.err, context.Canceled) {
 				cancel()
 			}
 			select {
@@ -565,7 +565,7 @@ func testRemoteReadBudget(t *testing.T, ctx context.Context, db *mongo.Database)
 				t.Fatalf("read did not return: %v", ctx.Err())
 			}
 			await(t, stopped, "MongoDB context cancellation")
-			if test.err == context.Canceled {
+			if errors.Is(test.err, context.Canceled) {
 				if httpCount, mongoCount := requests.Load()-beforeHTTP, reads.Load()-beforeMongo; httpCount != 1 || mongoCount != 1 {
 					t.Fatalf("attempts = %d HTTP, %d MongoDB, want one each", httpCount, mongoCount)
 				}

@@ -4,6 +4,7 @@ package source
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 
@@ -109,7 +110,7 @@ func decodeDocument(data []byte) (any, error) {
 		return nil, err
 	}
 	var extra yaml.Node
-	if err := decoder.Decode(&extra); err != io.EOF {
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("expected exactly one YAML document")
 	}
 	return decode(doc.Content[0])

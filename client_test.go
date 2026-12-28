@@ -76,7 +76,7 @@ func TestSelectorParents(t *testing.T) {
 // the error against whichever package it happens to import.
 func TestErrMissingIsShared(t *testing.T) {
 	for name, err := range map[string]error{"store": store.ErrMissing, "embedded": embedded.ErrMissing, "remote": remote.ErrMissing} {
-		if err != ucs.ErrMissing {
+		if err != ucs.ErrMissing { //nolint:errorlint // identity is the point: a separate value that merely wraps ucs.ErrMissing must fail this test
 			t.Errorf("%s.ErrMissing is a different value than ucs.ErrMissing", name)
 		}
 	}
