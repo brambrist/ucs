@@ -1,0 +1,240 @@
+# CI for UCS. The jobs are independent and run in parallel:
+#
+#   lint         make lint, make verify
+#   test         go vet, race tests with coverage; Go 1.26.x and stable on
+#                Linux, stable on macOS; cross-compilation checks
+#   integration  MongoDB fixture from test/integration/compose.yaml, then
+#                make test-integration
+#   vuln         govulncheck ./... on Go 1.26.x and on stable
+#   build        make build, then both --version lines
+#   image        docker build of build/Dockerfile (never pushed), then both
+#                --version lines inside the container
+#
+# Steps that need the Makefile targets call `make`, so CI runs the same
+# commands as `make check` and `make test-integration` do locally. The plain
+# go commands below mirror make vet, make test-race and make cover.
+#
+# Toolchains: lint and integration install exactly what go.mod declares
+# (go-version-file), which proves the declared minimum still works. Jobs that
+# produce or assess binaries (test's 1.26.x cell, build, vuln, and the image's
+# golang:1.27-alpine) use the newest patch of a minor instead. The go line is
+# a floor (go 1.26.0 admits every go1.26.x), and the patch releases carry the
+# standard-library security fixes: govulncheck reports reachable
+# vulnerabilities when it runs on go1.26.0 itself.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# One run per ref; a newer push cancels the run it supersedes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+# Every job sets its own timeout-minutes; there is no workflow-wide key.
+# bash -eo pipefail: a failing command anywhere in a step fails the step.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # The exact toolchain go.mod declares (go or toolchain directive): the
+      # declared minimum must still build the lint tools. setup-go pins
+      # GOTOOLCHAIN=local, so no step switches to another toolchain later.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Download modules
+        run: go mod download
+      - name: Lint
+        run: make lint
+      - name: Verify go.mod and go.sum are tidy
+        run: make verify
+
+  test:
+    name: Test (${{ matrix.os }}, Go ${{ matrix.go }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      # Run every cell even when one fails, so one platform does not hide another.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        go: ['1.26.x', 'stable']
+        include:
+          - os: macos-latest
+            go: 'stable'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: setup
+        uses: actions/setup-go@v7
+        with:
+          go-version: ${{ matrix.go }}
+      - name: Vet (make vet)
+        run: go vet ./...
+      # make test-race plus the profile flags of make cover. -count=1 is the
+      # Makefile's TEST_FLAGS and disables the test cache.
+      - name: Test with the race detector and a coverage profile
+        run: go test -race -count=1 -coverprofile=coverage.out -covermode=atomic ./...
+      - name: Coverage summary
+        run: go tool cover -func=coverage.out | tail -n 1
+      - name: Upload coverage profile
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-${{ matrix.os }}-go${{ steps.setup.outputs.go-version }}
+          path: coverage.out
+          if-no-files-found: error
+          retention-days: 14
+      # The image builds static binaries (CGO_ENABLED=0); prove the tree also
+      # compiles that way for other targets. One cell is enough, and the
+      # oldest supported Go is the strictest.
+      - name: Cross-compile for windows/amd64
+        if: matrix.os == 'ubuntu-latest' && matrix.go == '1.26.x'
+        run: CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build ./...
+      - name: Cross-compile for linux/arm64
+        if: matrix.os == 'ubuntu-latest' && matrix.go == '1.26.x'
+        run: CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./...
+
+  integration:
+    name: Integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # The exact toolchain go.mod declares; the declared minimum must pass.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # The repository fixture is the only definition of the test cluster
+      # (see test/README.md). --wait returns once the healthcheck initiated
+      # the replica set and a primary is writable, or fails when the container
+      # turns unhealthy.
+      - name: Start the MongoDB fixture
+        run: docker compose -f test/integration/compose.yaml up -d --wait
+      # Sets UCS_TEST_MONGO_URI and UCS_TEST_MONGO_FAILPOINTS=1 and runs the
+      # packages one at a time (-p 1): the fail point is server-wide.
+      - name: Integration tests
+        run: make test-integration
+      - name: MongoDB logs
+        if: failure()
+        run: docker compose -f test/integration/compose.yaml logs --no-color --tail=200 mongo
+      - name: Stop the MongoDB fixture
+        if: always()
+        run: docker compose -f test/integration/compose.yaml down -v
+
+  vuln:
+    name: Vulnerabilities (Go ${{ matrix.go }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest supported line at its newest patch, and the line the
+        # container image builds with.
+        go: ['1.26.x', 'stable']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Runs govulncheck ./... with govulncheck@latest.
+      - uses: golang/govulncheck-action@v1
+        with:
+          repo-checkout: false
+          go-version-input: ${{ matrix.go }}
+          go-package: ./...
+
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Full history, so `git describe` in the Makefile can see tags.
+          fetch-depth: 0
+          persist-credentials: false
+      # The newest 1.26 patch, not the go.mod floor: the patch releases carry
+      # the standard-library security fixes that end up in the binaries.
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.x'
+      # Stamps VERSION, COMMIT and BUILD_DATE through BUILDINFO_LDFLAGS.
+      - name: Build
+        run: make build
+      # Both binaries must print a non-empty --version line that carries the
+      # commit make build stamped in.
+      - name: Check --version
+        run: |
+          commit="$(git rev-parse --short HEAD)"
+          for bin in bin/ucsd bin/ucsctl; do
+            out="$("$bin" --version)"
+            if [ -z "$out" ]; then
+              echo "$bin --version printed nothing" >&2
+              exit 1
+            fi
+            if ! printf '%s\n' "$out" | grep -q -- "commit $commit"; then
+              echo "$bin --version lacks commit $commit: $out" >&2
+              exit 1
+            fi
+            echo "$bin: $out"
+          done
+
+  image:
+    name: Container image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Build only: the image is tagged locally and never pushed. The build
+      # args take the same values as VERSION, COMMIT and BUILD_DATE in the
+      # Makefile. --load keeps the result in the local image store so the next
+      # step can run it, whichever builder docker build picks.
+      - name: Build the image
+        run: |
+          version="$(git describe --tags --always --dirty)"
+          commit="$(git rev-parse --short HEAD)"
+          build_date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "VERSION=$version COMMIT=$commit DATE=$build_date"
+          docker build \
+            --build-arg VERSION="$version" \
+            --build-arg COMMIT="$commit" \
+            --build-arg DATE="$build_date" \
+            --load --tag ucs:ci --file build/Dockerfile .
+      # The image must run as non-root in distroless and both binaries must
+      # answer --version with the commit passed above.
+      - name: Check --version inside the image
+        run: |
+          commit="$(git rev-parse --short HEAD)"
+          check_version() {
+            local out
+            out="$(docker run --rm "$@" --version)"
+            if ! printf '%s\n' "$out" | grep -q -- "commit $commit"; then
+              echo "docker run --rm $* --version gave no line with commit $commit" >&2
+              echo "got: $out" >&2
+              return 1
+            fi
+            echo "docker run --rm $* --version -> $out"
+          }
+          check_version ucs:ci
+          check_version --entrypoint ucsctl ucs:ci
