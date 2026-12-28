@@ -14,6 +14,8 @@ go test -race ./...
 go vet ./...
 ```
 
+The integration tests skip unless `UCS_TEST_MONGO_URI` is set. To run them, start a disposable replica set with `make mongo-up` and run `make test-integration`. See [test/README.md](test/README.md).
+
 ## Debug Go locally
 
 Install [Delve](https://github.com/go-delve/delve) for your Go toolchain and
@@ -218,7 +220,10 @@ The deployment design uses an active-active UCS tier with at least three ready i
 | Path | Contents |
 | --- | --- |
 | Module root | Public Go types, read policy, and their tests |
-| [internal](internal) | Resolver, cache, logging, and packages reserved for MongoDB, administration, and the agent |
-| [cmd/ucsd](cmd/ucsd/README.md) and [cmd/ucsctl](cmd/ucsctl/README.md) | Server, agent, and administration CLI |
+| `source/`, `embedded/`, `remote/` | Public packages: the YAML source reader, the MongoDB-backed reader, and the HTTP reader |
+| [internal](internal) | `server`, `cli`, `store` and its MongoDB `driver`, `admin`, `agent`, `archive`, `cache`, `resolver`, `logging`, the `mongotest` helper, and support packages |
+| [cmd/ucsd](cmd/ucsd/README.md) and [cmd/ucsctl](cmd/ucsctl/README.md) | Thin `main` packages that call `internal/server` and `internal/cli` |
+| [testdata](testdata) | Shared YAML fixtures for tests |
+| [test](test/README.md) | Integration environment: Compose fixture, `make mongo-up`, `make test-integration` |
 | [Behavioral specification](specs/001-unified-config/spec.md) | YAML model, inheritance, revision retention, and consistency |
 | [Acceptance scenarios](specs/001-unified-config/acceptance.md) | Correctness, failover, and load-test criteria |

@@ -1,5 +1,7 @@
 # ucsctl
 
+The commands are implemented in [`internal/cli`](../../internal/cli); `main.go` only sets up signals, the logger and the exit code.
+
 Build from the repository root with `make bin/ucsctl`. Set `UCS_ADMIN_URL`
 to the UCS server base URL and `UCS_ADMIN_TOKEN` to a full-source operator
 credential. The client accepts HTTPS and numeric loopback HTTP.

@@ -1,5 +1,7 @@
 # ucsd
 
+The commands are implemented in [`internal/server`](../../internal/server); `main.go` only sets up signals, the logger and the exit code.
+
 Run the read service with a MongoDB replica set containing the UCS collections.
 For a single listener that serves every selector in its database, set
 `UCS_MONGO_URI` and `UCS_READ_ALL_TOKEN` through the process environment.
