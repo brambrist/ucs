@@ -40,7 +40,9 @@ GOLANGCI  := $(GO) tool golangci-lint
 # ------------------------------------------------------------- integration ---
 # Local replica set for the integration tests (see test/README.md). The data
 # directory lives under the ignored bin/; make clean removes it together with
-# the build artefacts once mongod no longer uses it.
+# the build artefacts once mongod no longer uses it. mongod resolves paths
+# relative to its own working directory, and --fork moves it to /, so mongo-up
+# hands every path to mongod as absolute.
 MONGO_PORT      ?= 27018
 MONGO_DBPATH    ?= $(BIN_DIR)/mongo/data
 MONGO_LOG       ?= $(BIN_DIR)/mongo/mongod.log
@@ -118,10 +120,10 @@ mongo-up: ## Start a local replica-set mongod on 127.0.0.1:$(MONGO_PORT) for the
 	if $(mongo-listening); then \
 		echo "127.0.0.1:$(MONGO_PORT) is already in use; refusing to start another mongod. Stop it first or choose another MONGO_PORT." >&2; exit 1; \
 	fi; \
-	mkdir -p "$(MONGO_DBPATH)" "$(dir $(MONGO_LOG))"; \
+	mkdir -p "$(abspath $(MONGO_DBPATH))" "$(abspath $(dir $(MONGO_LOG)))"; \
 	"$$mongod" --replSet ucs-test --bind_ip localhost --port $(MONGO_PORT) \
-		--setParameter enableTestCommands=1 --dbpath "$(MONGO_DBPATH)" \
-		--logpath "$(MONGO_LOG)" --pidfilepath "$(MONGO_PIDFILE)" --fork
+		--setParameter enableTestCommands=1 --dbpath "$(abspath $(MONGO_DBPATH))" \
+		--logpath "$(abspath $(MONGO_LOG))" --pidfilepath "$(abspath $(MONGO_PIDFILE))" --fork
 	@echo "==> mongod listens on 127.0.0.1:$(MONGO_PORT); the replica set initiates on the first test run"
 
 .PHONY: mongo-down
