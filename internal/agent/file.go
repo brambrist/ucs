@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"github.com/brambrist/ucs"
@@ -32,7 +31,7 @@ func RunFile(ctx context.Context, reader *remote.Reader, selector ucs.Selector, 
 		return err
 	}
 	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := acquireLock(lock); err != nil {
 		return err
 	}
 	var etag string
