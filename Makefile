@@ -30,6 +30,24 @@ BUILDINFO_LDFLAGS := -X '$(PKG)/internal/buildinfo.Version=$(VERSION)' \
 	-X '$(PKG)/internal/buildinfo.Date=$(BUILD_DATE)'
 LDFLAGS := -s -w $(BUILDINFO_LDFLAGS)
 
+# ------------------------------------------------------------- integration ---
+# Local replica set for the integration tests (see test/README.md). The data
+# directory lives under the ignored bin/; make clean removes it together with
+# the build artefacts once mongod no longer uses it.
+MONGO_PORT      ?= 27018
+MONGO_DBPATH    ?= $(BIN_DIR)/mongo/data
+MONGO_LOG       ?= $(BIN_DIR)/mongo/mongod.log
+MONGO_PIDFILE   ?= $(BIN_DIR)/mongo/mongod.pid
+MONGO_URI       ?= mongodb://127.0.0.1:$(MONGO_PORT)/?replicaSet=ucs-test
+FAILPOINTS      ?= 1
+# Packages run one at a time: MongoDB has one server-wide failCommand fail
+# point, and parallel packages that configure it can replace each other's.
+INTEGRATION_FLAGS ?= -p 1
+
+# True only while something listens on the local MongoDB port. bash opens the
+# connection itself, so the probe needs no nc, lsof or mongosh.
+mongo-listening := (exec 3<>"/dev/tcp/127.0.0.1/$(MONGO_PORT)") 2>/dev/null
+
 # --------------------------------------------------------------- entrypoints --
 # Discover each cmd/<name>/main.go entry point for release and debug builds.
 CMD_SOURCES := $(sort $(wildcard cmd/*/main.go))
@@ -78,6 +96,38 @@ test: ## Run the unit suite (no MongoDB cluster required)
 test-race: ## Run the unit suite with the race detector
 	@$(GO) test $(GOFLAGS) -race $(TEST_FLAGS) ./...
 
+.PHONY: test-integration
+test-integration: ## Run the full suite against the test replica set (see test/README.md)
+	@UCS_TEST_MONGO_URI='$(MONGO_URI)' UCS_TEST_MONGO_FAILPOINTS=$(FAILPOINTS) \
+		$(GO) test $(GOFLAGS) $(INTEGRATION_FLAGS) $(TEST_FLAGS) ./...
+
+.PHONY: mongo-up
+mongo-up: ## Start a local replica-set mongod on 127.0.0.1:$(MONGO_PORT) for the integration tests
+	@mongod="$$(brew --prefix mongodb-community@8.0 2>/dev/null)/bin/mongod"; \
+	if ! [ -x "$$mongod" ]; then mongod="$$(command -v mongod 2>/dev/null)"; fi; \
+	if [ -z "$$mongod" ]; then \
+		echo "mongod not found: install it (brew install mongodb-community@8.0) or put it on PATH" >&2; exit 1; \
+	fi; \
+	if $(mongo-listening); then \
+		echo "127.0.0.1:$(MONGO_PORT) is already in use; refusing to start another mongod. Stop it first or choose another MONGO_PORT." >&2; exit 1; \
+	fi; \
+	mkdir -p "$(MONGO_DBPATH)" "$(dir $(MONGO_LOG))"; \
+	"$$mongod" --replSet ucs-test --bind_ip localhost --port $(MONGO_PORT) \
+		--setParameter enableTestCommands=1 --dbpath "$(MONGO_DBPATH)" \
+		--logpath "$(MONGO_LOG)" --pidfilepath "$(MONGO_PIDFILE)" --fork
+	@echo "==> mongod listens on 127.0.0.1:$(MONGO_PORT); the replica set initiates on the first test run"
+
+.PHONY: mongo-down
+mongo-down: ## Stop the mongod listening on 127.0.0.1:$(MONGO_PORT)
+	@if ! $(mongo-listening); then \
+		echo "==> nothing listens on 127.0.0.1:$(MONGO_PORT)"; exit 0; \
+	fi; \
+	$(GO) run ./test/mongoshutdown 127.0.0.1:$(MONGO_PORT) || exit $$?; \
+	for _ in $$(seq 1 100); do \
+		if ! $(mongo-listening); then echo "==> mongod stopped"; exit 0; fi; \
+		sleep 0.1; \
+	done; echo "mongod still listens on 127.0.0.1:$(MONGO_PORT) after 10 seconds" >&2; exit 1
+
 .PHONY: cover
 cover: ## Write a coverage profile to $(COVERAGE_FILE) and print a summary
 	@mkdir -p $(BIN_DIR)
@@ -119,7 +169,12 @@ verify: ## Fail unless go.mod/go.sum are already tidy (no files modified)
 
 .PHONY: clean
 clean: ## Remove build artefacts
-	@rm -rf $(BIN_DIR)
+	@if $(mongo-listening); then \
+		echo "==> keeping $(BIN_DIR)/mongo: mongod still uses it (run make mongo-down first)"; \
+		find $(BIN_DIR) -mindepth 1 -maxdepth 1 ! -name mongo -exec rm -rf {} +; \
+	else \
+		rm -rf $(BIN_DIR); \
+	fi
 	@rm -f $(COVERPROFILE)
 	@$(GO) clean -testcache
 

@@ -13,35 +13,18 @@ import (
 	"testing"
 	"time"
 
-	"go.mongodb.org/mongo-driver/v2/bson"
-	"go.mongodb.org/mongo-driver/v2/mongo"
-	"go.mongodb.org/mongo-driver/v2/mongo/options"
-
 	"github.com/brambrist/ucs/internal/admin"
 	"github.com/brambrist/ucs/internal/archive"
 	"github.com/brambrist/ucs/internal/logging"
+	"github.com/brambrist/ucs/internal/mongotest"
 	"github.com/brambrist/ucs/internal/store"
 	"github.com/brambrist/ucs/internal/store/driver"
 )
 
 func TestArchiveRoundTrip(t *testing.T) {
-	uri := os.Getenv("UCS_TEST_MONGO_URI")
-	if uri == "" {
-		t.Skip("set UCS_TEST_MONGO_URI to run archive round trip against a replica set")
-	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	client, err := mongo.Connect(options.Client().ApplyURI(uri).SetRetryReads(false))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := client.Disconnect(cleanup); err != nil {
-			t.Error(err)
-		}
-	})
+	client := mongotest.Connect(t, mongotest.RetryReads(false))
 	const backupCredential = "backup-operator-fixture"
 	const restoreCredential = "restore-operator-fixture"
 	t.Setenv("UCS_BACKUP_TOKEN", backupCredential)
@@ -49,14 +32,7 @@ func TestArchiveRoundTrip(t *testing.T) {
 
 	newNamespace := func(t *testing.T) (*driver.Adapter, *store.Repository, string) {
 		t.Helper()
-		db := client.Database("ucs_archive_" + bson.NewObjectID().Hex())
-		t.Cleanup(func() {
-			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			if err := db.Drop(cleanup); err != nil {
-				t.Error(err)
-			}
-		})
+		db := mongotest.Database(t, client, "ucs_archive")
 		adapter := driver.New(db)
 		if err := adapter.Setup(ctx); err != nil {
 			t.Fatal(err)

@@ -20,12 +20,12 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/event"
 	"go.mongodb.org/mongo-driver/v2/mongo"
-	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"gopkg.in/yaml.v3"
 
 	"github.com/brambrist/ucs"
 	"github.com/brambrist/ucs/embedded"
 	"github.com/brambrist/ucs/internal/admin"
+	"github.com/brambrist/ucs/internal/mongotest"
 	"github.com/brambrist/ucs/internal/store"
 	"github.com/brambrist/ucs/internal/store/driver"
 	"github.com/brambrist/ucs/remote"
@@ -33,27 +33,10 @@ import (
 )
 
 func TestDeliveryParity(t *testing.T) {
-	uri := os.Getenv("UCS_TEST_MONGO_URI")
-	if uri == "" {
-		t.Skip("set UCS_TEST_MONGO_URI to run delivery parity against a replica set")
-	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	client, err := mongo.Connect(options.Client().ApplyURI(uri).SetRetryReads(false))
-	if err != nil {
-		t.Fatal(err)
-	}
-	db := client.Database("ucs_delivery_" + bson.NewObjectID().Hex())
-	defer func() {
-		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
-		defer stop()
-		if err := db.Drop(cleanup); err != nil {
-			t.Errorf("drop test database: %v", err)
-		}
-		if err := client.Disconnect(cleanup); err != nil {
-			t.Errorf("disconnect MongoDB: %v", err)
-		}
-	}()
+	client := mongotest.Connect(t, mongotest.RetryReads(false))
+	db := mongotest.Database(t, client, "ucs_delivery")
 
 	adapter := driver.New(db)
 	if err := adapter.Setup(ctx); err != nil {
@@ -152,7 +135,7 @@ func TestDeliveryParity(t *testing.T) {
 	})
 
 	t.Run("remote read budget", func(t *testing.T) {
-		testRemoteReadBudget(t, ctx, uri, db)
+		testRemoteReadBudget(t, ctx, db)
 	})
 
 	t.Run("exact read selector grants", func(t *testing.T) {
@@ -460,7 +443,7 @@ func (w deliveryWarnings) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func testRemoteReadBudget(t *testing.T, ctx context.Context, uri string, db *mongo.Database) {
+func testRemoteReadBudget(t *testing.T, ctx context.Context, db *mongo.Database) {
 	name := db.Name() + "_read_budget"
 	var reads, requests atomic.Int32
 	var block atomic.Bool
@@ -483,11 +466,7 @@ func testRemoteReadBudget(t *testing.T, ctx context.Context, uri string, db *mon
 			}
 		}
 	}}
-	client, err := mongo.Connect(options.Client().ApplyURI(uri).SetAppName(name).SetRetryReads(false).SetMonitor(monitor))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Disconnect(ctx)
+	client := mongotest.Connect(t, mongotest.RetryReads(false), mongotest.AppName(name), mongotest.Monitor(monitor))
 	backend, err := embedded.OpenServer(ctx, client.Database(db.Name()), embedded.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -504,7 +483,7 @@ func testRemoteReadBudget(t *testing.T, ctx context.Context, uri string, db *mon
 	defer server.Close()
 
 	t.Run("attempt limit", func(t *testing.T) {
-		if os.Getenv("UCS_TEST_MONGO_FAILPOINTS") != "1" {
+		if !mongotest.Failpoints(t) {
 			t.Skip("set UCS_TEST_MONGO_FAILPOINTS=1 on the disposable fixture")
 		}
 		adminDB := db.Client().Database("admin")

@@ -11,29 +11,19 @@ import (
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/event"
-	"go.mongodb.org/mongo-driver/v2/mongo"
-	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
 	"github.com/brambrist/ucs"
+	"github.com/brambrist/ucs/internal/mongotest"
 	"github.com/brambrist/ucs/internal/store"
 	"github.com/brambrist/ucs/internal/store/driver"
 )
 
 func TestLive(t *testing.T) {
-	uri := os.Getenv("UCS_TEST_MONGO_URI")
-	if uri == "" {
-		t.Skip("requires replica set")
-	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	client, err := mongo.Connect(options.Client().ApplyURI(uri))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Disconnect(ctx)
-	name := "ucs_live_" + bson.NewObjectID().Hex()
-	db := client.Database(name)
-	defer db.Drop(ctx)
+	client := mongotest.Connect(t)
+	db := mongotest.Database(t, client, "ucs_live")
+	name := db.Name()
 	a := driver.New(db)
 	if err := a.Setup(ctx); err != nil {
 		t.Fatal(err)
@@ -86,11 +76,7 @@ func TestLive(t *testing.T) {
 			}
 		}
 	}}
-	readerClient, err := mongo.Connect(options.Client().ApplyURI(uri).SetAppName(name).SetMonitor(monitor).SetRetryReads(false))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer readerClient.Disconnect(ctx)
+	readerClient := mongotest.Connect(t, mongotest.AppName(name), mongotest.Monitor(monitor), mongotest.RetryReads(false))
 	database := readerClient.Database(name)
 	key := ucs.Selector{Application: "checkout", Zone: "dc1", Host: "worker-01"}
 	r, err := Open(ctx, database, key, Options{})
@@ -120,7 +106,7 @@ func TestLive(t *testing.T) {
 		t.Fatal("reader failed to resume its stream")
 	}
 
-	if os.Getenv("UCS_TEST_MONGO_FAILPOINTS") == "1" {
+	if mongotest.Failpoints(t) {
 		before := freshStreams.Load()
 		readsBefore := reads.Load()
 		cmd := bson.D{

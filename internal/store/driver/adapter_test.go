@@ -11,19 +11,14 @@ import (
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/event"
-	"go.mongodb.org/mongo-driver/v2/mongo"
-	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
+	"github.com/brambrist/ucs/internal/mongotest"
 	"github.com/brambrist/ucs/internal/store"
 	"github.com/brambrist/ucs/internal/store/driver"
 	"github.com/brambrist/ucs/source"
 )
 
 func TestReplicaSet(t *testing.T) {
-	uri := os.Getenv("UCS_TEST_MONGO_URI")
-	if uri == "" {
-		t.Skip("set UCS_TEST_MONGO_URI to run replica-set integration")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	name := "ucs_test_" + bson.NewObjectID().Hex()
@@ -43,21 +38,8 @@ func TestReplicaSet(t *testing.T) {
 		defer mu.Unlock()
 		commits = append(commits, commitID{string(id), number})
 	}}
-	client, err := mongo.Connect(options.Client().ApplyURI(uri).SetAppName(name).SetMonitor(monitor))
-	if err != nil {
-		t.Fatal(err)
-	}
-	db := client.Database(name)
-	t.Cleanup(func() {
-		cleanup, stop := context.WithTimeout(context.Background(), 10*time.Second)
-		defer stop()
-		if err := db.Drop(cleanup); err != nil {
-			t.Errorf("drop test database: %v", err)
-		}
-		if err := client.Disconnect(cleanup); err != nil {
-			t.Errorf("disconnect: %v", err)
-		}
-	})
+	client := mongotest.Connect(t, mongotest.AppName(name), mongotest.Monitor(monitor))
+	db := mongotest.Database(t, client, "ucs_test")
 	adapter := driver.New(db)
 	if err := adapter.Setup(ctx); err != nil {
 		t.Fatal(err)
@@ -173,7 +155,7 @@ func TestReplicaSet(t *testing.T) {
 	}
 
 	t.Run("ambiguous commit", func(t *testing.T) {
-		if os.Getenv("UCS_TEST_MONGO_FAILPOINTS") != "1" {
+		if !mongotest.Failpoints(t) {
 			t.Skip("requires disposable replica set with test commands enabled")
 		}
 		// The error is attached after executing commit. Restrict its effect to

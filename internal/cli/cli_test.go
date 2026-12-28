@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -15,13 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"go.mongodb.org/mongo-driver/v2/bson"
-	"go.mongodb.org/mongo-driver/v2/mongo"
-	"go.mongodb.org/mongo-driver/v2/mongo/options"
-
 	"github.com/brambrist/ucs/internal/admin"
 	"github.com/brambrist/ucs/internal/buildinfo"
 	"github.com/brambrist/ucs/internal/logging"
+	"github.com/brambrist/ucs/internal/mongotest"
 	"github.com/brambrist/ucs/internal/store"
 	"github.com/brambrist/ucs/internal/store/driver"
 	"github.com/brambrist/ucs/source"
@@ -37,26 +33,9 @@ func checkoutFixture(t *testing.T) []byte {
 }
 
 func TestSourceRoundTrip(t *testing.T) {
-	uri := os.Getenv("UCS_TEST_MONGO_URI")
-	if uri == "" {
-		t.Skip("set UCS_TEST_MONGO_URI to run CLI round trip against a replica set")
-	}
 	ctx := t.Context()
-	client, err := mongo.Connect(options.Client().ApplyURI(uri).SetRetryReads(false))
-	if err != nil {
-		t.Fatal(err)
-	}
-	db := client.Database("ucs_cli_" + bson.NewObjectID().Hex())
-	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := db.Drop(cleanup); err != nil {
-			t.Errorf("drop test database: %v", err)
-		}
-		if err := client.Disconnect(cleanup); err != nil {
-			t.Errorf("disconnect MongoDB: %v", err)
-		}
-	})
+	client := mongotest.Connect(t, mongotest.RetryReads(false))
+	db := mongotest.Database(t, client, "ucs_cli")
 	adapter := driver.New(db)
 	if err := adapter.Setup(ctx); err != nil {
 		t.Fatal(err)

@@ -121,7 +121,7 @@ if err != nil {
 
 ## Stand-alone usage
 
-Build the server and CLI and set the MongoDB replica-set URI. This example uses the local test fixture. Set `--database` to the namespace you want to serve. [MongoDB test fixture](internal/store/compose.test.yaml)
+Build the server and CLI and set the MongoDB replica-set URI. This example uses the local test fixture. Set `--database` to the namespace you want to serve. [MongoDB test fixture](test/integration/compose.yaml)
 
 ```sh
 go build -o bin/ucsd ./cmd/ucsd
