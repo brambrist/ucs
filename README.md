@@ -6,7 +6,7 @@ UCS gives each application a versioned YAML configuration selected by applicatio
 
 ## Run the project checks
 
-From the repository root, with Go 1.26 or later, run the following commands. The unit suite runs locally without a MongoDB cluster.
+From the repository root, with Go 1.26.12 or later, run the following commands. The unit suite runs locally without a MongoDB cluster.
 
 ```sh
 go test ./...
