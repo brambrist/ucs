@@ -2,7 +2,7 @@
 #
 # Usage:
 #   make            # show help
-#   make check      # fmt-check + vet + race tests (what CI should run)
+#   make check      # fmt-check + vet + lint + race tests (what CI runs)
 
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
@@ -29,6 +29,13 @@ BUILDINFO_LDFLAGS := -X '$(PKG)/internal/buildinfo.Version=$(VERSION)' \
 	-X '$(PKG)/internal/buildinfo.Commit=$(COMMIT)' \
 	-X '$(PKG)/internal/buildinfo.Date=$(BUILD_DATE)'
 LDFLAGS := -s -w $(BUILDINFO_LDFLAGS)
+
+# ------------------------------------------------------------------ quality ---
+# The formatters and the linter are Go tool dependencies (the `tool` directives
+# in go.mod), so every checkout runs the versions pinned there.
+GOFUMPT   := $(GO) tool gofumpt
+GOIMPORTS := $(GO) tool goimports -local $(PKG)
+GOLANGCI  := $(GO) tool golangci-lint
 
 # ------------------------------------------------------------- integration ---
 # Local replica set for the integration tests (see test/README.md). The data
@@ -139,16 +146,26 @@ cover-html: cover ## Render the coverage profile in a browser
 	@$(GO) tool cover -html=$(COVERAGE_FILE)
 
 .PHONY: fmt
-fmt: ## Format the tree in place
-	@gofmt -s -w .
+fmt: ## Format the tree in place with gofumpt, then goimports
+	@$(GOFUMPT) -w .
+	@$(GOIMPORTS) -w .
 
 .PHONY: fmt-check
-fmt-check: ## Fail if any file needs gofmt
-	@out="$$(gofmt -s -l . )"; \
+fmt-check: ## Fail if any file needs gofumpt or goimports (no files modified)
+	@out="$$($(GOFUMPT) -l . && $(GOIMPORTS) -l .)"; status=$$?; \
+	if [ $$status -ne 0 ]; then exit $$status; fi; \
 	if [ -n "$$out" ]; then \
-		echo "gofmt required on:"; echo "$$out"; exit 1; \
+		echo "gofumpt or goimports required on:"; echo "$$out"; exit 1; \
 	fi
-	@echo "==> gofmt clean"
+	@echo "==> gofumpt and goimports clean"
+
+.PHONY: lint
+lint: ## Run golangci-lint with the linters and formatters in .golangci.yml
+	@$(GOLANGCI) run ./...
+
+.PHONY: lint-fix
+lint-fix: ## Apply the fixes golangci-lint can make on its own
+	@$(GOLANGCI) run --fix ./...
 
 .PHONY: vet
 vet: ## Run go vet
@@ -160,7 +177,7 @@ tidy: ## Sync go.mod / go.sum
 	@$(GO) mod verify
 
 .PHONY: check
-check: fmt-check vet test-race ## Full local gate: fmt-check + vet + race tests
+check: fmt-check vet lint test-race ## Full local gate: fmt-check + vet + lint + race tests (CI runs the same)
 
 .PHONY: verify
 verify: ## Fail unless go.mod/go.sum are already tidy (no files modified)
