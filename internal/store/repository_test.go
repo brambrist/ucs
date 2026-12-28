@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"slices"
@@ -216,5 +217,20 @@ func TestPublicationFailureBoundaries(t *testing.T) {
 	}
 	if v, err := r.Current(ctx, m.Application); err != nil || v.Number != 2 {
 		t.Fatalf("reconciled head: %d, %v", v.Number, err)
+	}
+}
+
+func TestIndeterminateCommit(t *testing.T) {
+	cause := errors.New("connection lost")
+	var err error = IndeterminateCommit{Revision: 7, Err: cause}
+	if got, want := err.Error(), "revision 7 commit is unconfirmed; re-read the head before retrying: connection lost"; got != want {
+		t.Fatalf("Error() = %q, want %q", got, want)
+	}
+	if !errors.Is(err, cause) {
+		t.Fatal("errors.Is does not reach the cause through Unwrap")
+	}
+	var commit IndeterminateCommit
+	if !errors.As(fmt.Errorf("publish: %w", err), &commit) || commit.Revision != 7 {
+		t.Fatalf("errors.As through a wrapper = %+v, want revision 7", commit)
 	}
 }

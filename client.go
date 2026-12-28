@@ -19,6 +19,11 @@ type Selector struct {
 // ErrInvalidSelector identifies a selector with missing required scope information.
 var ErrInvalidSelector = errors.New("invalid selector")
 
+// ErrMissing reports that the requested application or revision does not
+// exist. The store and the embedded and remote readers all return this one
+// value, so callers test for it with a single errors.Is.
+var ErrMissing = errors.New("configuration or revision does not exist")
+
 // Validate checks whether the selector identifies a supported scope.
 func (s Selector) Validate() error {
 	if s.Application == "" {
@@ -30,6 +35,24 @@ func (s Selector) Validate() error {
 	return nil
 }
 
+// Parents returns the selectors that s inherits from, most specific first: the
+// zone above a host, the DC above a zone, and finally the application. A host
+// in a zone of a DC therefore yields its zone, its DC and the application. A
+// selector with no overrides has no parents.
+func (s Selector) Parents() []Selector {
+	var parents []Selector
+	if s.Host != "" {
+		parents = append(parents, Selector{Application: s.Application, DC: s.DC, Zone: s.Zone})
+	}
+	if s.Zone != "" {
+		parents = append(parents, Selector{Application: s.Application, DC: s.DC})
+	}
+	if s.DC != "" {
+		parents = append(parents, Selector{Application: s.Application})
+	}
+	return parents
+}
+
 // Snapshot contains a caller-owned copy of the resolved YAML from one revision.
 type Snapshot struct {
 	Revision uint64
@@ -39,4 +62,11 @@ type Snapshot struct {
 // Reader resolves a selector, using the warmed cache and loading misses on demand.
 type Reader interface {
 	Resolve(context.Context, Selector) (Snapshot, error)
+}
+
+// SingleAttemptReader resolves a selector in exactly one attempt. The caller
+// owns retries and bounds the attempt with the context, which is how a server
+// honours a forwarded deadline instead of applying its own read policy.
+type SingleAttemptReader interface {
+	ResolveOnce(context.Context, Selector) (Snapshot, error)
 }

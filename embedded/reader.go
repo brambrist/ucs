@@ -21,7 +21,7 @@ import (
 )
 
 // ErrMissing indicates a deleted or unknown application.
-var ErrMissing = store.ErrMissing
+var ErrMissing = ucs.ErrMissing
 
 // Options defaults to 4096 entries, 64 MiB of YAML, a 30-second startup
 // deadline and the default UCS read policy. A nil logger disables diagnostics.
@@ -46,6 +46,9 @@ type Reader struct {
 	cancel   context.CancelFunc
 	done     chan struct{}
 }
+
+// ResolveOnce lets a caller own retries; assert the seam the root package names for it.
+var _ ucs.SingleAttemptReader = (*Reader)(nil)
 
 type singleAttemptKey struct{}
 

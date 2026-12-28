@@ -17,7 +17,7 @@ import (
 )
 
 // ErrMissing indicates the upstream reported that the application is absent.
-var ErrMissing = errors.New("configuration missing")
+var ErrMissing = ucs.ErrMissing
 
 const maxYAMLBytes = 8 << 20
 

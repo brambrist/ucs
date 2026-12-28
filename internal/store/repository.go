@@ -7,16 +7,32 @@ import (
 	"math"
 	"time"
 
+	"github.com/brambrist/ucs"
 	"github.com/brambrist/ucs/source"
 )
 
 var (
 	ErrConflict            = errors.New("revision precondition failed")
-	ErrMissing             = errors.New("configuration or revision does not exist")
+	ErrMissing             = ucs.ErrMissing
+	ErrScopeDeleted        = errors.New("configuration scope is deleted")
 	ErrTombstone           = errors.New("cannot roll back to a tombstone")
 	ErrInvalidStorage      = errors.New("configuration cannot be stored as BSON")
 	ErrCommitIndeterminate = errors.New("MongoDB commit outcome is unconfirmed")
 )
+
+// IndeterminateCommit reports a revision commit whose outcome the database
+// did not confirm. Revision may or may not be visible afterwards, so re-read
+// the head before retrying the mutation. Err is the cause. Return it by value.
+type IndeterminateCommit struct {
+	Revision int64
+	Err      error
+}
+
+func (e IndeterminateCommit) Error() string {
+	return fmt.Sprintf("revision %d commit is unconfirmed; re-read the head before retrying: %v", e.Revision, e.Err)
+}
+
+func (e IndeterminateCommit) Unwrap() error { return e.Err }
 
 // Head is retained through deletion. Number zero represents an application never created.
 type Head struct {
