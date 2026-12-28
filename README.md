@@ -57,7 +57,7 @@ values. Declare a parameter with `nullable: true` to allow a null default or
 full-source override. A null in an override PATCH removes the override and
 restores inheritance.
 
-The checkout example produces these effective values. A host selector always includes its zone. [Complete source YAML](specs/001-unified-config/examples/checkout.yaml) · [Resolved worker file](specs/001-unified-config/examples/worker-01.resolved.yaml)
+The checkout example produces these effective values. A host selector always includes its zone. [Complete source YAML](testdata/checkout.yaml) · [Resolved worker file](testdata/worker-01.resolved.yaml)
 
 | Selector | http.timeoutMs | http.retries | features.coupons |
 | --- | ---: | ---: | --- |
@@ -172,7 +172,7 @@ env -u UCS_READ_TOKEN bin/ucsd server \
 
 ```sh
 export UCS_ADMIN_URL='http://127.0.0.1:8080'
-bin/ucsctl upload specs/001-unified-config/examples/checkout.yaml --create
+bin/ucsctl upload testdata/checkout.yaml --create
 ```
 
 ### Run an agent
@@ -200,7 +200,7 @@ ucsd agent --upstream https://ucs.dc1.example \
 DevOps operators use `ucsctl` against the authenticated administrative API. Create an application from its source YAML, download it for editing, and upload the change using the current head ETag. The sample update assumes the observed ETag was `"r12"`. A concurrent write causes the update to fail its precondition.
 
 ```sh
-ucsctl upload specs/001-unified-config/examples/checkout.yaml --create
+ucsctl upload testdata/checkout.yaml --create
 ucsctl download checkout --out checkout.yaml
 ucsctl upload checkout.yaml --if-match '"r12"'
 ucsctl download checkout --revision 10 --out previous.yaml

@@ -103,7 +103,7 @@ func (db *memoryTransactions) WithinTransaction(ctx context.Context, fn func(Tra
 
 func setup(t *testing.T, keep int64) (*Repository, *memoryTransactions, Mutation) {
 	t.Helper()
-	data, err := os.ReadFile("../../specs/001-unified-config/examples/checkout.yaml")
+	data, err := os.ReadFile("../../testdata/checkout.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

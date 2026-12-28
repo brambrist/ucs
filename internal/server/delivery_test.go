@@ -46,7 +46,7 @@ func TestDeliveryParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixtures := "../../specs/001-unified-config/examples"
+	fixtures := "../../testdata"
 	input, err := os.ReadFile(filepath.Join(fixtures, "checkout.yaml"))
 	if err != nil {
 		t.Fatal(err)

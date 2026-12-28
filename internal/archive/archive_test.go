@@ -10,7 +10,7 @@ import (
 )
 
 func TestDecodeRejectsDamagedArchive(t *testing.T) {
-	yaml, err := os.ReadFile("../../specs/001-unified-config/examples/checkout.yaml")
+	yaml, err := os.ReadFile("../../testdata/checkout.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

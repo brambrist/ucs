@@ -48,7 +48,7 @@ func TestReplicaSet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile("../../../specs/001-unified-config/examples/checkout.yaml")
+	data, err := os.ReadFile("../../../testdata/checkout.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
