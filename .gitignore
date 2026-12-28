@@ -1,0 +1,15 @@
+# Build outputs (make build / make cover)
+/bin/
+coverage.out
+*.out
+
+# IDE
+.idea/
+*.iml
+
+# OS
+.DS_Store
+
+# Local environments
+/.venv/
+node_modules/
