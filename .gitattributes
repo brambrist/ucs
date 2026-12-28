@@ -1,0 +1,13 @@
+# Store text with LF and check it out with LF on every platform, so builds
+# and shell scripts behave the same everywhere.
+* text=auto eol=lf
+*.go text eol=lf
+*.sh text eol=lf
+
+# Images: never attempt line-ending conversion or textual diffs.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
