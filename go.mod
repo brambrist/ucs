@@ -1,4 +1,4 @@
-module feanor/ucs
+module github.com/brambrist/ucs
 
 go 1.26.0
 

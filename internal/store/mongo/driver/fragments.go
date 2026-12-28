@@ -6,8 +6,8 @@ import (
 	"net/url"
 	"reflect"
 
-	store "feanor/ucs/internal/store/mongo"
-	"feanor/ucs/source"
+	store "github.com/brambrist/ucs/internal/store/mongo"
+	"github.com/brambrist/ucs/source"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )

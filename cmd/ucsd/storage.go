@@ -9,7 +9,7 @@ import (
 	"os"
 	"time"
 
-	"feanor/ucs/internal/store/mongo/driver"
+	"github.com/brambrist/ucs/internal/store/mongo/driver"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )

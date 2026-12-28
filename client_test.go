@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"feanor/ucs"
+	"github.com/brambrist/ucs"
 )
 
 func TestSelectorValidate(t *testing.T) {

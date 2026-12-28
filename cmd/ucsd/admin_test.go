@@ -8,10 +8,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"feanor/ucs"
-	"feanor/ucs/internal/admin"
-	store "feanor/ucs/internal/store/mongo"
-	"feanor/ucs/source"
+	"github.com/brambrist/ucs"
+	"github.com/brambrist/ucs/internal/admin"
+	store "github.com/brambrist/ucs/internal/store/mongo"
+	"github.com/brambrist/ucs/source"
 )
 
 func testAdministrativeLifecycle(t *testing.T, ctx context.Context, repo *store.Repository, fixture []byte) {

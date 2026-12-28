@@ -1,7 +1,7 @@
 // Package resolver computes effective values for a validated configuration.
 package resolver
 
-import "feanor/ucs"
+import "github.com/brambrist/ucs"
 
 // Document holds normalized values from one application revision.
 // Objects are map[string]any and arrays are []any.

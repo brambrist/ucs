@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"slices"
 
-	"feanor/ucs/internal/resolver"
+	"github.com/brambrist/ucs/internal/resolver"
 )
 
 // object checks a mapping; omitting allowed permits arbitrary property names.

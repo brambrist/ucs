@@ -1,7 +1,7 @@
 package ucs
 
 import (
-	"feanor/ucs/internal/propertypath"
+	"github.com/brambrist/ucs/internal/propertypath"
 	"gopkg.in/yaml.v3"
 )
 

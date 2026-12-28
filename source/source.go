@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"io"
 
-	"feanor/ucs"
-	"feanor/ucs/internal/resolver"
+	"github.com/brambrist/ucs"
+	"github.com/brambrist/ucs/internal/resolver"
 	"gopkg.in/yaml.v3"
 )
 

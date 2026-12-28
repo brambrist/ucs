@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"feanor/ucs"
+	"github.com/brambrist/ucs"
 )
 
 // ErrMissing indicates the upstream reported that the application is absent.

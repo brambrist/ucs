@@ -11,8 +11,8 @@ import (
 	"syscall"
 	"time"
 
-	"feanor/ucs"
-	"feanor/ucs/remote"
+	"github.com/brambrist/ucs"
+	"github.com/brambrist/ucs/remote"
 	"gopkg.in/yaml.v3"
 )
 

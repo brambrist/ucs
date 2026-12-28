@@ -6,9 +6,9 @@ import (
 	"net/url"
 	"slices"
 
-	"feanor/ucs"
-	store "feanor/ucs/internal/store/mongo"
-	"feanor/ucs/source"
+	"github.com/brambrist/ucs"
+	store "github.com/brambrist/ucs/internal/store/mongo"
+	"github.com/brambrist/ucs/source"
 )
 
 func locality(application string, query url.Values, parameter bool) (ucs.Selector, bool) {

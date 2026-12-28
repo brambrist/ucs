@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"feanor/ucs"
-	"feanor/ucs/source"
+	"github.com/brambrist/ucs"
+	"github.com/brambrist/ucs/source"
 	"gopkg.in/yaml.v3"
 )
 

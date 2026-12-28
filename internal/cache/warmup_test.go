@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"feanor/ucs"
+	"github.com/brambrist/ucs"
 )
 
 func TestWarmServer(t *testing.T) {

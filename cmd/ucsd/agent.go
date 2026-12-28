@@ -8,9 +8,9 @@ import (
 	"net"
 	"os"
 
-	"feanor/ucs"
-	"feanor/ucs/internal/agent"
-	"feanor/ucs/remote"
+	"github.com/brambrist/ucs"
+	"github.com/brambrist/ucs/internal/agent"
+	"github.com/brambrist/ucs/remote"
 )
 
 func runAgent(ctx context.Context, args []string, logger *slog.Logger) error {

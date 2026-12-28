@@ -11,8 +11,8 @@ import (
 	"fmt"
 	"io"
 
-	store "feanor/ucs/internal/store/mongo"
-	"feanor/ucs/source"
+	store "github.com/brambrist/ucs/internal/store/mongo"
+	"github.com/brambrist/ucs/source"
 )
 
 const (

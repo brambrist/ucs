@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"feanor/ucs"
+	"github.com/brambrist/ucs"
 )
 
 func TestServerInheritsMissingPropertiesFromItsDC(t *testing.T) {

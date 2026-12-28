@@ -17,9 +17,9 @@ import (
 	"strings"
 	"time"
 
-	"feanor/ucs"
-	"feanor/ucs/embedded"
-	"feanor/ucs/remote"
+	"github.com/brambrist/ucs"
+	"github.com/brambrist/ucs/embedded"
+	"github.com/brambrist/ucs/remote"
 )
 
 func readHandler(reader ucs.Reader, scope ucs.Selector, token string) http.Handler {

@@ -20,8 +20,8 @@ import (
 	"syscall"
 	"time"
 
-	"feanor/ucs/internal/logging"
-	"feanor/ucs/source"
+	"github.com/brambrist/ucs/internal/logging"
+	"github.com/brambrist/ucs/source"
 )
 
 const usage = `Usage:

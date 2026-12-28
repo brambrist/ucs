@@ -7,7 +7,7 @@ import (
 	"math"
 	"time"
 
-	"feanor/ucs/source"
+	"github.com/brambrist/ucs/source"
 )
 
 var (

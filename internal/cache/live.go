@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"feanor/ucs"
+	"github.com/brambrist/ucs"
 )
 
 type entry struct {

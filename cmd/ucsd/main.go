@@ -16,12 +16,12 @@ import (
 	"syscall"
 	"time"
 
-	"feanor/ucs"
-	"feanor/ucs/embedded"
-	"feanor/ucs/internal/admin"
-	"feanor/ucs/internal/logging"
-	store "feanor/ucs/internal/store/mongo"
-	"feanor/ucs/internal/store/mongo/driver"
+	"github.com/brambrist/ucs"
+	"github.com/brambrist/ucs/embedded"
+	"github.com/brambrist/ucs/internal/admin"
+	"github.com/brambrist/ucs/internal/logging"
+	store "github.com/brambrist/ucs/internal/store/mongo"
+	"github.com/brambrist/ucs/internal/store/mongo/driver"
 
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"

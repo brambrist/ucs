@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"feanor/ucs"
+	"github.com/brambrist/ucs"
 )
 
 // ScanCurrent emits validated resolved snapshots from one consistent source view.

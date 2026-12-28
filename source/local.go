@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"feanor/ucs"
-	"feanor/ucs/internal/propertypath"
+	"github.com/brambrist/ucs"
+	"github.com/brambrist/ucs/internal/propertypath"
 )
 
 type ParameterValue struct {

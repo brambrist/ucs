@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	store "feanor/ucs/internal/store/mongo"
+	store "github.com/brambrist/ucs/internal/store/mongo"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"

@@ -13,8 +13,8 @@ import (
 	"os"
 	"time"
 
-	"feanor/ucs/internal/archive"
-	store "feanor/ucs/internal/store/mongo"
+	"github.com/brambrist/ucs/internal/archive"
+	store "github.com/brambrist/ucs/internal/store/mongo"
 )
 
 func runArchive(ctx context.Context, command string, args []string, stdout io.Writer, logger *slog.Logger) error {

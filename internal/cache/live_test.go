@@ -7,7 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"feanor/ucs"
+	"github.com/brambrist/ucs"
 )
 
 type loadFunc func(context.Context, ucs.Selector) (ucs.Snapshot, error)

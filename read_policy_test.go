@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"feanor/ucs"
+	"github.com/brambrist/ucs"
 )
 
 type readFunc func(context.Context, ucs.Selector) (ucs.Snapshot, error)

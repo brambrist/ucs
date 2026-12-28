@@ -8,8 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"feanor/ucs"
-	"feanor/ucs/remote"
+	"github.com/brambrist/ucs"
+	"github.com/brambrist/ucs/remote"
 )
 
 func TestFetchRetryAndConditionalRead(t *testing.T) {

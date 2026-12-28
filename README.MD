@@ -69,7 +69,7 @@ Updating the DC retry count changes the value inherited by worker-01 while prese
 
 ## Read from Go
 
-For a local source document, read the YAML bytes and pass them to `source.Parse(data, revision)` from `feanor/ucs/source`. It validates all scopes and returns an immutable `ucs.Reader`. Supply the revision associated with those bytes. The checkout fixture can be exercised with `go test ./source -run TestCheckout -v`. [Source reader](source/source.go)
+For a local source document, read the YAML bytes and pass them to `source.Parse(data, revision)` from `github.com/brambrist/ucs/source`. It validates all scopes and returns an immutable `ucs.Reader`. Supply the revision associated with those bytes. The checkout fixture can be exercised with `go test ./source -run TestCheckout -v`. [Source reader](source/source.go)
 
 The following application function accepts a reader supplied by the caller. It returns a snapshot containing the application revision and caller-owned YAML bytes. The retry policy defaults to three attempts, 600 ms per attempt, and two seconds overall. An earlier caller deadline takes precedence. [Reader contract](client.go) · [Read policy](read_policy.go)
 
@@ -83,7 +83,7 @@ package checkout
 import (
     "context"
 
-    "feanor/ucs"
+    "github.com/brambrist/ucs"
 )
 
 func ReadWorkerConfig(ctx context.Context, source ucs.Reader) (ucs.Snapshot, error) {
@@ -102,7 +102,7 @@ func ReadWorkerConfig(ctx context.Context, source ucs.Reader) (ucs.Snapshot, err
 In a long-running application, construct the wrapped reader once and reuse it across calls. For MongoDB, pass a database from your existing Go driver v2 client to `embedded.Open`. Use a replica set, enable read and change-stream access to the UCS collections, and configure the client with `SetRetryReads(false)` so UCS owns read retries. The reader warms the selected host, including inherited properties, and loads additional selectors on demand.
 
 ```go
-// Imports include "feanor/ucs" and "feanor/ucs/embedded".
+// Imports include "github.com/brambrist/ucs" and "github.com/brambrist/ucs/embedded".
 // db is a *mongo.Database. Keep reader alive for the application lifetime.
 key := ucs.Selector{Application: "checkout", Zone: "dc1", Host: "worker-01"}
 reader, err := embedded.Open(ctx, db, key, embedded.Options{})

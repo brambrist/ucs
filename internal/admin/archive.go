@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"time"
 
-	"feanor/ucs/internal/archive"
-	store "feanor/ucs/internal/store/mongo"
+	"github.com/brambrist/ucs/internal/archive"
+	store "github.com/brambrist/ucs/internal/store/mongo"
 )
 
 type archiveStore interface {
