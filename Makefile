@@ -48,20 +48,21 @@ help: ## Show this help
 all: build ## Alias for build
 
 .PHONY: build
-build: ## Compile every package (no binary emitted when cmd/ is still empty)
-ifeq ($(CMD_SOURCES),)
-	@echo "==> no cmd/*/main.go yet; verifying all packages compile"
-	@$(GO) build $(GOFLAGS) ./...
-else
-	@$(MAKE) $(BINARIES)
-endif
+build: $(BINARIES) ## Compile every cmd/<name> into $(BIN_DIR)
 
 $(BIN_DIR):
 	@mkdir -p $(BIN_DIR)
 
-$(BIN_DIR)/%: $(BIN_DIR)
-	@echo "==> building $*"
-	@$(GO) build $(GOFLAGS) $(BUILD_FLAGS) -ldflags '$(LDFLAGS)' -o $@ ./cmd/$*
+# One explicit phony rule per command (make skips implicit-rule search for
+# phony targets), so every release build relinks. The Go build cache keeps
+# that cheap, and VERSION / COMMIT / BUILD_DATE are not files make can track.
+define binary_rule
+.PHONY: $(1)
+$(1): $(BIN_DIR)
+	@echo "==> building $(notdir $(1))"
+	@$(GO) build $(GOFLAGS) $(BUILD_FLAGS) -ldflags '$(LDFLAGS)' -o $(1) ./cmd/$(notdir $(1))
+endef
+$(foreach binary,$(BINARIES),$(eval $(call binary_rule,$(binary))))
 
 .PHONY: debug
 debug: ## Build Delve-ready command binaries in $(DEBUG_DIR)
@@ -112,9 +113,9 @@ tidy: ## Sync go.mod / go.sum
 check: fmt-check vet test-race ## Full local gate: fmt-check + vet + race tests
 
 .PHONY: verify
-verify: tidy ## Confirm go.mod/go.sum are already tidy (no diff produced)
-	@git diff --exit-code -- go.mod go.sum >/dev/null \
-		|| { echo "go.mod/go.sum are out of date; run 'make tidy'"; exit 1; }
+verify: ## Fail unless go.mod/go.sum are already tidy (no files modified)
+	@$(GO) mod tidy -diff
+	@$(GO) mod verify
 
 .PHONY: clean
 clean: ## Remove build artefacts
