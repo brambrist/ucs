@@ -37,7 +37,8 @@ func TestSharedFillInvalidation(t *testing.T) {
 		}
 		c.Invalidate("a")
 		close(release)
-		if <-out != 2 || <-out != 2 || calls.Load() != 2 {
+		first, second := <-out, <-out
+		if first != 2 || second != 2 || calls.Load() != 2 {
 			t.Fatal("stale fill escaped")
 		}
 	})
