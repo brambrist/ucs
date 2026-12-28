@@ -10,9 +10,10 @@ import (
 	"path/filepath"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/brambrist/ucs"
 	"github.com/brambrist/ucs/remote"
-	"gopkg.in/yaml.v3"
 )
 
 // RunFile reconciles the output with upstream until the context is canceled.
@@ -26,7 +27,7 @@ func RunFile(ctx context.Context, reader *remote.Reader, selector ucs.Selector, 
 		return err
 	}
 	output = filepath.Join(dir, filepath.Base(output))
-	lock, err := os.OpenFile(output+".lock", os.O_CREATE|os.O_RDWR, 0600)
+	lock, err := os.OpenFile(output+".lock", os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}

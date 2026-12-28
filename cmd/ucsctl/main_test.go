@@ -15,15 +15,16 @@ import (
 	"testing"
 	"time"
 
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+
 	"github.com/brambrist/ucs/internal/admin"
 	"github.com/brambrist/ucs/internal/buildinfo"
 	"github.com/brambrist/ucs/internal/logging"
 	store "github.com/brambrist/ucs/internal/store/mongo"
 	"github.com/brambrist/ucs/internal/store/mongo/driver"
 	"github.com/brambrist/ucs/source"
-	"go.mongodb.org/mongo-driver/v2/bson"
-	"go.mongodb.org/mongo-driver/v2/mongo"
-	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 func checkoutFixture(t *testing.T) []byte {
@@ -74,7 +75,7 @@ func TestSourceRoundTrip(t *testing.T) {
 
 	fixture := checkoutFixture(t)
 	sourcePath := filepath.Join(t.TempDir(), "checkout.yaml")
-	if err := os.WriteFile(sourcePath, fixture, 0600); err != nil {
+	if err := os.WriteFile(sourcePath, fixture, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	canonical := func(data []byte) []byte {
@@ -116,7 +117,7 @@ func TestSourceRoundTrip(t *testing.T) {
 	call(canonical(fixture), `"r1"`, "download", "checkout")
 
 	updated := bytes.Replace(fixture, []byte("retries: 3"), []byte("retries: 5"), 1)
-	if err := os.WriteFile(sourcePath, updated, 0600); err != nil {
+	if err := os.WriteFile(sourcePath, updated, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	call(nil, `"r2"`, "upload", "--if-match", `"r1"`, sourcePath)
@@ -201,7 +202,7 @@ func TestFailedDownload(t *testing.T) {
 func TestDownloadWriteFailurePreservesDestination(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "existing-directory")
-	if err := os.Mkdir(path, 0700); err != nil {
+	if err := os.Mkdir(path, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := writeDownload(path, io.Discard, []byte("download")); err == nil {

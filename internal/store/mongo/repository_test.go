@@ -34,6 +34,7 @@ func (s *snapshot) Revision(app string, n int64) (Revision, error) {
 	v.YAML = bytes.Clone(v.YAML)
 	return v, nil
 }
+
 func (s *snapshot) ListRevisions(app string) ([]RevisionMetadata, error) {
 	var versions []RevisionMetadata
 	for key, revision := range s.revisions {
@@ -44,6 +45,7 @@ func (s *snapshot) ListRevisions(app string) ([]RevisionMetadata, error) {
 	slices.SortFunc(versions, func(a, b RevisionMetadata) int { return cmp.Compare(b.Number, a.Number) })
 	return versions, nil
 }
+
 func (s *snapshot) AdvanceHead(app string, expected int64, next Head) error {
 	if s.heads[app].Number != expected {
 		return ErrConflict
@@ -51,6 +53,7 @@ func (s *snapshot) AdvanceHead(app string, expected int64, next Head) error {
 	s.heads[app] = next
 	return nil
 }
+
 func (s *snapshot) InsertRevision(v Revision) error {
 	k := revisionKey{v.Application, v.Number}
 	if _, ok := s.revisions[k]; ok {
@@ -60,6 +63,7 @@ func (s *snapshot) InsertRevision(v Revision) error {
 	s.revisions[k] = v
 	return nil
 }
+
 func (s *snapshot) PruneThrough(app string, n int64) error {
 	if s.failPrune != nil {
 		return s.failPrune
@@ -110,6 +114,7 @@ func setup(t *testing.T, keep int64) (*Repository, *memoryTransactions, Mutation
 	}
 	return r, db, Mutation{Application: "checkout", Actor: "ops", Operation: Create, YAML: data}
 }
+
 func TestRevisionLifecycle(t *testing.T) {
 	r, _, m := setup(t, 3)
 	ctx := context.Background()

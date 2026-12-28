@@ -17,6 +17,12 @@ import (
 	"testing"
 	"time"
 
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/event"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"gopkg.in/yaml.v3"
+
 	"github.com/brambrist/ucs"
 	"github.com/brambrist/ucs/embedded"
 	"github.com/brambrist/ucs/internal/admin"
@@ -24,11 +30,6 @@ import (
 	"github.com/brambrist/ucs/internal/store/mongo/driver"
 	"github.com/brambrist/ucs/remote"
 	"github.com/brambrist/ucs/source"
-	"go.mongodb.org/mongo-driver/v2/bson"
-	"go.mongodb.org/mongo-driver/v2/event"
-	"go.mongodb.org/mongo-driver/v2/mongo"
-	"go.mongodb.org/mongo-driver/v2/mongo/options"
-	"gopkg.in/yaml.v3"
 )
 
 func TestDeliveryParity(t *testing.T) {
@@ -161,7 +162,7 @@ func TestDeliveryParity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, data, 0600); err != nil {
+		if err := os.WriteFile(path, data, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		scopes, err := readSelectorGrants(path)
@@ -447,7 +448,6 @@ func TestDeliveryParity(t *testing.T) {
 			t.Fatalf("concurrent PATCH statuses = %v, want one 204 and one 412", codes)
 		}
 	})
-
 }
 
 type deliveryWarnings chan []byte

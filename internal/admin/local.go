@@ -22,7 +22,8 @@ func locality(application string, query url.Values, parameter bool) (ucs.Selecto
 }
 
 func registerLocalRoutes(mux *http.ServeMux, repo *store.Repository, application, actor string, grants []OverrideGrant,
-	authorize func(bool, bool, http.HandlerFunc) http.HandlerFunc) {
+	authorize func(bool, bool, http.HandlerFunc) http.HandlerFunc,
+) {
 	scope := func(parameter bool, handle func(http.ResponseWriter, *http.Request, ucs.Selector, *source.Source, int64)) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			query, err := url.ParseQuery(r.URL.RawQuery)

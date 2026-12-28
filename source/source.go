@@ -7,9 +7,10 @@ import (
 	"fmt"
 	"io"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/brambrist/ucs"
 	"github.com/brambrist/ucs/internal/resolver"
-	"gopkg.in/yaml.v3"
 )
 
 // Source implements ucs.Reader for a single application revision.

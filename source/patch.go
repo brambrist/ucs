@@ -7,9 +7,10 @@ import (
 	"math"
 	"reflect"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/brambrist/ucs"
 	"github.com/brambrist/ucs/internal/resolver"
-	"gopkg.in/yaml.v3"
 )
 
 // ErrPatchDenied indicates a change to an override outside the caller's grants.

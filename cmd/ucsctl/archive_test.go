@@ -13,14 +13,15 @@ import (
 	"testing"
 	"time"
 
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+
 	"github.com/brambrist/ucs/internal/admin"
 	"github.com/brambrist/ucs/internal/archive"
 	"github.com/brambrist/ucs/internal/logging"
 	store "github.com/brambrist/ucs/internal/store/mongo"
 	"github.com/brambrist/ucs/internal/store/mongo/driver"
-	"go.mongodb.org/mongo-driver/v2/bson"
-	"go.mongodb.org/mongo-driver/v2/mongo"
-	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 func TestArchiveRoundTrip(t *testing.T) {
@@ -101,7 +102,7 @@ func TestArchiveRoundTrip(t *testing.T) {
 	}
 
 	path := filepath.Join(t.TempDir(), "backup.tar")
-	if err := os.WriteFile(path, backup.Bytes(), 0600); err != nil {
+	if err := os.WriteFile(path, backup.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	corrupt := bytes.Replace(backup.Bytes(), []byte("Settings for outgoing requests"), []byte("settings for outgoing requests"), 1)
@@ -109,7 +110,7 @@ func TestArchiveRoundTrip(t *testing.T) {
 		t.Fatal("test corruption did not change archive")
 	}
 	badPath := filepath.Join(t.TempDir(), "bad.tar")
-	if err := os.WriteFile(badPath, corrupt, 0600); err != nil {
+	if err := os.WriteFile(badPath, corrupt, 0o600); err != nil {
 		t.Fatal(err)
 	}
 

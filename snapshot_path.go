@@ -1,8 +1,9 @@
 package ucs
 
 import (
-	"github.com/brambrist/ucs/internal/propertypath"
 	"gopkg.in/yaml.v3"
+
+	"github.com/brambrist/ucs/internal/propertypath"
 )
 
 // Lookup reads a dot-separated property path from the resolved YAML. Use

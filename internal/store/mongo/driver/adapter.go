@@ -5,13 +5,14 @@ import (
 	"context"
 	"errors"
 
-	store "github.com/brambrist/ucs/internal/store/mongo"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"go.mongodb.org/mongo-driver/v2/mongo/readconcern"
 	"go.mongodb.org/mongo-driver/v2/mongo/readpref"
 	"go.mongodb.org/mongo-driver/v2/mongo/writeconcern"
+
+	store "github.com/brambrist/ucs/internal/store/mongo"
 )
 
 type Adapter struct {
@@ -23,8 +24,10 @@ type Adapter struct {
 // New uses the caller's client and connection pool. Setup is a separate
 // administrative step so read-only clients need no DDL permissions.
 func New(db *mongo.Database) *Adapter {
-	return &Adapter{db: db, heads: db.Collection("heads"), revisions: db.Collection("revisions"), namespace: db.Collection("namespace"),
-		scopes: db.Collection("config_scopes"), fragments: db.Collection("config_fragments")}
+	return &Adapter{
+		db: db, heads: db.Collection("heads"), revisions: db.Collection("revisions"), namespace: db.Collection("namespace"),
+		scopes: db.Collection("config_scopes"), fragments: db.Collection("config_fragments"),
+	}
 }
 
 func (a *Adapter) Setup(ctx context.Context) error {

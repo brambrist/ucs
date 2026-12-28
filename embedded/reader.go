@@ -9,14 +9,15 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+
 	"github.com/brambrist/ucs"
 	"github.com/brambrist/ucs/internal/cache"
 	store "github.com/brambrist/ucs/internal/store/mongo"
 	"github.com/brambrist/ucs/internal/store/mongo/driver"
 	"github.com/brambrist/ucs/source"
-	"go.mongodb.org/mongo-driver/v2/bson"
-	"go.mongodb.org/mongo-driver/v2/mongo"
-	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 // ErrMissing indicates a deleted or unknown application.

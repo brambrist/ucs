@@ -9,13 +9,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/brambrist/ucs"
-	store "github.com/brambrist/ucs/internal/store/mongo"
-	"github.com/brambrist/ucs/internal/store/mongo/driver"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/event"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+
+	"github.com/brambrist/ucs"
+	store "github.com/brambrist/ucs/internal/store/mongo"
+	"github.com/brambrist/ucs/internal/store/mongo/driver"
 )
 
 func TestLive(t *testing.T) {

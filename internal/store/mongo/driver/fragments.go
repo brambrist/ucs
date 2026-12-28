@@ -6,10 +6,11 @@ import (
 	"net/url"
 	"reflect"
 
-	store "github.com/brambrist/ucs/internal/store/mongo"
-	"github.com/brambrist/ucs/source"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
+
+	store "github.com/brambrist/ucs/internal/store/mongo"
+	"github.com/brambrist/ucs/source"
 )
 
 const maxBSONDocument = 16 << 20
@@ -126,13 +127,17 @@ func desiredFragments(v store.Revision, document map[string]any, scopes []source
 	global := asMap(asMap(document["overrides"])["global"])
 	for name, field := range asMap(document["schema"]) {
 		value, hasGlobal := global[name]
-		result = append(result, configFragment{Application: v.Application, Scope: "default",
-			Name: name, Revision: v.Number, Data: asMap(field)["default"], Global: value, HasGlobal: hasGlobal})
+		result = append(result, configFragment{
+			Application: v.Application, Scope: "default",
+			Name: name, Revision: v.Number, Data: asMap(field)["default"], Global: value, HasGlobal: hasGlobal,
+		})
 	}
 	for _, scope := range scopes {
 		for name, value := range scope.values {
-			result = append(result, configFragment{Application: v.Application, Scope: scope.ID,
-				Name: name, Revision: v.Number, Data: value})
+			result = append(result, configFragment{
+				Application: v.Application, Scope: scope.ID,
+				Name: name, Revision: v.Number, Data: value,
+			})
 		}
 	}
 	return result
@@ -236,8 +241,10 @@ func (t *transaction) activeFragments(application string) (map[fragmentKey]confi
 // and uses the revision's native schema and scope declarations as its template.
 func (t *transaction) CurrentRevision(app string, number int64) (store.Revision, error) {
 	var record storedRevision
-	err := t.revisions.FindOne(t.ctx, bson.M{"application": app, "number": number,
-		"is_deleted": bson.M{"$ne": true}}).Decode(&record)
+	err := t.revisions.FindOne(t.ctx, bson.M{
+		"application": app, "number": number,
+		"is_deleted": bson.M{"$ne": true},
+	}).Decode(&record)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return store.Revision{}, store.ErrMissing
 	}

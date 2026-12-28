@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 
-	store "github.com/brambrist/ucs/internal/store/mongo"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+
+	store "github.com/brambrist/ucs/internal/store/mongo"
 )
 
 var errNamespaceRace = errors.New("concurrent namespace lock initialization")

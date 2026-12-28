@@ -205,7 +205,7 @@ func revisionFile(index int) string {
 }
 
 func writeFile(writer *tar.Writer, name string, data []byte) error {
-	if err := writer.WriteHeader(&tar.Header{Name: name, Mode: 0600, Size: int64(len(data)), Format: tar.FormatUSTAR}); err != nil {
+	if err := writer.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: int64(len(data)), Format: tar.FormatUSTAR}); err != nil {
 		return err
 	}
 	_, err := writer.Write(data)

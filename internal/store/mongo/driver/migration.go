@@ -5,10 +5,11 @@ import (
 	"errors"
 	"time"
 
-	store "github.com/brambrist/ucs/internal/store/mongo"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+
+	store "github.com/brambrist/ucs/internal/store/mongo"
 )
 
 // MigrateLegacy converts retained BSON-binary YAML revisions in place. Each

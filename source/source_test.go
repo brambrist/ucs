@@ -9,9 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/brambrist/ucs"
 	"github.com/brambrist/ucs/source"
-	"gopkg.in/yaml.v3"
 )
 
 func fixture(t *testing.T, name string) []byte {
