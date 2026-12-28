@@ -1,12 +1,12 @@
-package main
+package server
 
 import (
 	"context"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
-	"os"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -15,8 +15,9 @@ import (
 	"github.com/brambrist/ucs/internal/store/driver"
 )
 
-func runStorage(ctx context.Context, args []string, logger *slog.Logger) error {
+func runStorage(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer, logger *slog.Logger) error {
 	flags := flag.NewFlagSet("storage", flag.ContinueOnError)
+	flags.SetOutput(stderr)
 	database := flags.String("database", "ucs", "MongoDB database")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -29,7 +30,7 @@ func runStorage(ctx context.Context, args []string, logger *slog.Logger) error {
 		!(len(commands) == 2 && commands[0] == "delete-scope") {
 		return errors.New("usage: ucsd storage --database NAME migrate|delete-scope [scope-id]")
 	}
-	uri := os.Getenv("UCS_MONGO_URI")
+	uri := getenv("UCS_MONGO_URI")
 	if uri == "" || *database == "" {
 		return errors.New("set UCS_MONGO_URI and specify a database")
 	}

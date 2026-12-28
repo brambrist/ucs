@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"bytes"
@@ -212,7 +212,7 @@ func TestDeliveryParity(t *testing.T) {
 			done <- runAgent(fileCtx, []string{
 				"--upstream", fileUpstream.URL, "--output", output,
 				"--application", selector.Application, "--zone", selector.Zone, "--host", selector.Host,
-			}, logger)
+			}, os.Getenv, io.Discard, logger)
 		}()
 		defer func() {
 			stop()

@@ -1,20 +1,21 @@
-package main
+package server
 
 import (
 	"context"
 	"errors"
 	"flag"
+	"io"
 	"log/slog"
 	"net"
-	"os"
 
 	"github.com/brambrist/ucs"
 	"github.com/brambrist/ucs/internal/agent"
 	"github.com/brambrist/ucs/remote"
 )
 
-func runAgent(ctx context.Context, args []string, logger *slog.Logger) error {
+func runAgent(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer, logger *slog.Logger) error {
 	flags := flag.NewFlagSet("agent", flag.ContinueOnError)
+	flags.SetOutput(stderr)
 	upstream := flags.String("upstream", "", "UCS read service URL")
 	listen := flags.String("listen", "", "numeric loopback listen address (default 127.0.0.1:8080)")
 	output := flags.String("output", "", "managed YAML output path for file mode")
@@ -36,7 +37,7 @@ func runAgent(ctx context.Context, args []string, logger *slog.Logger) error {
 	if flags.NArg() != 0 || (*listen != "" && *output != "") {
 		return errors.New("choose loopback or file mode")
 	}
-	reader, err := remote.New(*upstream, os.Getenv("UCS_READ_TOKEN"), policy)
+	reader, err := remote.New(*upstream, getenv("UCS_READ_TOKEN"), policy)
 	if err != nil {
 		return err
 	}
