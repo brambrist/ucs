@@ -32,7 +32,7 @@ type Reader struct {
 func New(upstream, token string, policy ucs.ReadPolicy) (*Reader, error) {
 	address, err := url.Parse(upstream)
 	if err != nil || address.Hostname() == "" || address.User != nil || address.RawQuery != "" || address.Fragment != "" ||
-		(address.Scheme != "https" && !(address.Scheme == "http" && net.ParseIP(address.Hostname()).IsLoopback())) {
+		(address.Scheme != "https" && (address.Scheme != "http" || !net.ParseIP(address.Hostname()).IsLoopback())) {
 		return nil, errors.New("upstream must be an HTTPS URL or numeric loopback HTTP URL")
 	}
 	if token == "" || strings.ContainsAny(token, " \t\r\n") {

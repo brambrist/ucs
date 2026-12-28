@@ -60,7 +60,7 @@ func (r *boundedReader) Resolve(ctx context.Context, s Selector) (Snapshot, erro
 		if err == nil {
 			return snapshot, nil
 		}
-		if attempt == r.policy.MaxAttempts || !(errors.Is(err, ErrUnavailable) || errors.Is(err, context.DeadlineExceeded)) {
+		if attempt == r.policy.MaxAttempts || (!errors.Is(err, ErrUnavailable) && !errors.Is(err, context.DeadlineExceeded)) {
 			return Snapshot{}, err
 		}
 		timer := time.NewTimer(rand.N(delay)) //nolint:gosec // jitter for the retry backoff need not be unpredictable

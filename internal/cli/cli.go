@@ -222,7 +222,7 @@ func newAdminClient(getenv func(string) string, tokenEnv string, timeout time.Du
 	base, err := url.Parse(getenv("UCS_ADMIN_URL"))
 	if err != nil || base.Hostname() == "" || base.User != nil || base.ForceQuery ||
 		base.RawQuery != "" || base.Fragment != "" ||
-		(base.Scheme != "https" && !(base.Scheme == "http" && net.ParseIP(base.Hostname()).IsLoopback())) {
+		(base.Scheme != "https" && (base.Scheme != "http" || !net.ParseIP(base.Hostname()).IsLoopback())) {
 		return nil, errors.New("UCS_ADMIN_URL must be an HTTPS or numeric loopback HTTP URL")
 	}
 	token := getenv(tokenEnv)

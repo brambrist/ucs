@@ -34,7 +34,7 @@ func (a *Adapter) Setup(ctx context.Context) error {
 	for _, name := range []string{a.heads.Name(), a.revisions.Name(), a.namespace.Name(), a.scopes.Name(), a.fragments.Name()} {
 		err := a.db.CreateCollection(ctx, name)
 		var server mongo.ServerError
-		if err != nil && !(errors.As(err, &server) && server.HasErrorCode(48)) {
+		if err != nil && (!errors.As(err, &server) || !server.HasErrorCode(48)) {
 			return err
 		}
 	}

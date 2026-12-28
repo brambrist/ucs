@@ -26,8 +26,8 @@ func runStorage(ctx context.Context, args []string, getenv func(string) string, 
 		return err
 	}
 	commands := flags.Args()
-	if !(len(commands) == 1 && commands[0] == "migrate") &&
-		!(len(commands) == 2 && commands[0] == "delete-scope") {
+	if (len(commands) != 1 || commands[0] != "migrate") &&
+		(len(commands) != 2 || commands[0] != "delete-scope") {
 		return errors.New("usage: ucsd storage --database NAME migrate|delete-scope [scope-id]")
 	}
 	uri := getenv("UCS_MONGO_URI")
