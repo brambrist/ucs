@@ -186,7 +186,8 @@ func runServer(ctx context.Context, args []string, getenv func(string) string, s
 }
 
 func serve(ctx context.Context, address, cert, key string, handler http.Handler, timeout time.Duration, logger *slog.Logger) error {
-	listener, err := net.Listen("tcp", address)
+	var listen net.ListenConfig
+	listener, err := listen.Listen(ctx, "tcp", address)
 	if err != nil {
 		return err
 	}

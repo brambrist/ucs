@@ -167,7 +167,7 @@ func TestDeliveryParity(t *testing.T) {
 			{"?zone=" + selector.Zone + "&host=unlisted", token, http.StatusForbidden},
 			{"?zone=" + selector.Zone, "", http.StatusUnauthorized},
 		} {
-			req := httptest.NewRequest(http.MethodGet, "/v1/config/"+selector.Application+test.query, nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/config/"+selector.Application+test.query, nil)
 			req.Header.Set("Authorization", "Bearer "+test.token)
 			response := httptest.NewRecorder()
 			handler.ServeHTTP(response, req)
