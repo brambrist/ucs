@@ -21,6 +21,11 @@ var ErrMissing = ucs.ErrMissing
 
 const maxYAMLBytes = 8 << 20
 
+// Reader fetches configurations from a UCS HTTP service. It implements
+// ucs.Reader and retries transient failures under the ReadPolicy it was created
+// with.
+//
+// The zero value is not usable: call New.
 type Reader struct {
 	upstream url.URL
 	token    string
@@ -49,6 +54,15 @@ func New(upstream, token string, policy ucs.ReadPolicy) (*Reader, error) {
 	}}, nil
 }
 
+// Resolve returns the snapshot for s, retrying transient upstream failures
+// under the Reader's policy. The call is bounded by the policy timeout as well
+// as by ctx.
+//
+// Resolve returns ErrMissing when the service reports the application absent,
+// ErrInvalidSelector for a selector that is invalid here or rejected by the
+// service, an error wrapping ErrUnavailable when the service stays unavailable
+// or unreachable for the policy's attempts, and the context error when a
+// context ends first. Any other upstream failure is returned as a plain error.
 func (r *Reader) Resolve(ctx context.Context, s ucs.Selector) (ucs.Snapshot, error) {
 	snapshot, _, _, err := r.Fetch(ctx, s, "")
 	return snapshot, err

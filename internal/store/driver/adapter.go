@@ -15,6 +15,11 @@ import (
 	"github.com/brambrist/ucs/internal/store"
 )
 
+// Adapter binds the revision repository to the collections of one MongoDB
+// database: heads, revisions, the namespace lock, scopes and fragments. It
+// implements store.Transactions.
+//
+// The zero value is not usable: call New.
 type Adapter struct {
 	db                          *mongo.Database
 	heads, revisions, namespace *mongo.Collection
@@ -30,6 +35,11 @@ func New(db *mongo.Database) *Adapter {
 	}
 }
 
+// Setup creates the collections and the indexes the adapter needs. It is
+// idempotent, so it can run at every start: a collection that already exists is
+// left as it is. It needs privileges to create collections and indexes, which
+// a read-only client does not have. Setup returns the first error MongoDB
+// reports other than a collection that already exists.
 func (a *Adapter) Setup(ctx context.Context) error {
 	for _, name := range []string{a.heads.Name(), a.revisions.Name(), a.namespace.Name(), a.scopes.Name(), a.fragments.Name()} {
 		err := a.db.CreateCollection(ctx, name)
@@ -57,6 +67,15 @@ type transaction struct {
 	ctx context.Context
 }
 
+// WithinTransaction runs fn in one snapshot-isolated, majority-committed
+// transaction on the primary and returns its result. ctx must carry a deadline.
+//
+// fn may run more than once: a transient transaction error, including the race
+// to initialize the namespace lock, replays it, so it must do nothing outside
+// the transaction. A commit whose outcome is unknown is retried on the same
+// transaction; when the outcome still cannot be confirmed, the returned error
+// wraps store.ErrCommitIndeterminate, and the caller must re-read before it
+// retries.
 func (a *Adapter) WithinTransaction(ctx context.Context, fn func(store.Transaction) error) error {
 	if _, ok := ctx.Deadline(); !ok {
 		return errors.New("MongoDB transaction requires a deadline")

@@ -13,12 +13,19 @@ type Document struct {
 	DCs      map[string]DataCenter
 }
 
+// DataCenter holds the overrides declared for one data center: its own values
+// and the zones and hosts inside it. The zero value, which an unknown name
+// yields, holds nil maps and overlays nothing.
 type DataCenter struct {
 	Values map[string]any
 	Zones  map[string]map[string]any
 	Hosts  map[string]map[string]map[string]any
 }
 
+// Locality returns the data center named dc. An empty dc selects the
+// application-wide locality, which holds the zones and hosts declared outside
+// any data center and no values of its own. An unknown name yields the zero
+// value.
 func (d Document) Locality(dc string) DataCenter {
 	if dc == "" {
 		return DataCenter{Zones: d.Zones, Hosts: d.Hosts}

@@ -33,6 +33,14 @@ type Options struct {
 	Logger         *slog.Logger
 }
 
+// Reader resolves selectors from MongoDB through a live cache that is warmed
+// before the reader is returned and kept current by a change stream. It
+// implements ucs.Reader and ucs.SingleAttemptReader, so a caller may either let
+// the reader retry under its read policy or own the retries and bound each
+// attempt with the context.
+//
+// The zero value is not usable: call Open or OpenServer, and call Close before
+// disconnecting the MongoDB client.
 type Reader struct {
 	ready    atomic.Bool
 	opts     Options
@@ -142,6 +150,13 @@ func open(ctx context.Context, db *mongo.Database, s *ucs.Selector, o Options) (
 	return r, nil
 }
 
+// Resolve returns the snapshot for s: from the cache while it is warm, and
+// from MongoDB otherwise, retrying a miss under the policy of the Options. The
+// call is bounded by the policy timeout as well as by ctx.
+//
+// Resolve returns the error of s.Validate for an invalid selector, ErrMissing
+// when the application is absent or deleted, and the context error as soon as
+// ctx ends or the reader is closed.
 func (r *Reader) Resolve(ctx context.Context, s ucs.Selector) (ucs.Snapshot, error) {
 	if r.ctx.Err() != nil {
 		return ucs.Snapshot{}, context.Canceled
@@ -161,6 +176,12 @@ func (r *Reader) ResolveOnce(ctx context.Context, s ucs.Selector) (ucs.Snapshot,
 // Ready reports whether the reader has completed warmup and has an open subscription.
 func (r *Reader) Ready() bool { return r.ctx.Err() == nil && r.ready.Load() }
 
+// Close stops the change-stream subscription and blocks until the reader's
+// goroutine has exited and the stream is closed. Resolve calls in flight are
+// canceled through their context and fail with the context error, and later
+// calls fail immediately; Close does not wait for the in-flight calls
+// themselves. Stop calling Resolve before disconnecting the MongoDB client.
+// Close may be called more than once.
 func (r *Reader) Close() { r.cancel(); <-r.done }
 
 func (r *Reader) warm(ctx context.Context) (*cache.WarmSet, error) {

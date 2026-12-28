@@ -12,11 +12,20 @@ import (
 )
 
 var (
-	ErrConflict            = errors.New("revision precondition failed")
-	ErrMissing             = ucs.ErrMissing
-	ErrScopeDeleted        = errors.New("configuration scope is deleted")
-	ErrTombstone           = errors.New("cannot roll back to a tombstone")
-	ErrInvalidStorage      = errors.New("configuration cannot be stored as BSON")
+	// ErrConflict reports a publication whose revision precondition no longer
+	// holds, including a create for an application that already exists.
+	ErrConflict = errors.New("revision precondition failed")
+	// ErrMissing reports a revision that is absent or pruned, or an application
+	// that was never created or is deleted. It is the same value as
+	// ucs.ErrMissing.
+	ErrMissing = ucs.ErrMissing
+	// ErrScopeDeleted reports access to a configuration scope that was deleted.
+	ErrScopeDeleted = errors.New("configuration scope is deleted")
+	// ErrTombstone reports a rollback to a revision that is a tombstone.
+	ErrTombstone = errors.New("cannot roll back to a tombstone")
+	// ErrInvalidStorage reports a source document that cannot be stored as BSON.
+	ErrInvalidStorage = errors.New("configuration cannot be stored as BSON")
+	// ErrCommitIndeterminate reports a commit whose outcome MongoDB did not confirm.
 	ErrCommitIndeterminate = errors.New("MongoDB commit outcome is unconfirmed")
 )
 
@@ -40,6 +49,10 @@ type Head struct {
 	Deleted bool
 }
 
+// Revision is one retained revision of an application. Number counts from one;
+// Actor, Operation and CreatedAt record its publication, CreatedAt in UTC;
+// RollbackFrom is the revision a rollback copies and is zero otherwise. Deleted
+// marks a tombstone, which carries no YAML.
 type Revision struct {
 	Application  string
 	Number       int64
@@ -72,6 +85,8 @@ type RevisionMetadata struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
+// Metadata describes the revision without its source document, in the form the
+// versions listing and the archives record it.
 func (v Revision) Metadata() RevisionMetadata {
 	return RevisionMetadata{Number: v.Number, Deleted: v.Deleted, Actor: v.Actor, Operation: v.Operation, CreatedAt: v.CreatedAt}
 }
@@ -97,12 +112,21 @@ type Transactions interface {
 	WithinTransaction(context.Context, func(Transaction) error) error
 }
 
+// Repository publishes and reads revisions on top of a Transactions
+// implementation. It owns validation, revision numbering and retention; the
+// database binding is injected.
+//
+// The zero value is not usable: call NewRepository.
 type Repository struct {
 	db      Transactions
 	keep    int64
 	timeout time.Duration
 }
 
+// NewRepository returns a Repository over db that retains the newest retention
+// revisions of every application and bounds every operation it performs with
+// timeout. It returns an error when db is nil, retention is below one or
+// timeout is not positive.
 func NewRepository(db Transactions, retention int64, timeout time.Duration) (*Repository, error) {
 	if db == nil || retention < 1 || timeout <= 0 {
 		return nil, errors.New("transactions, positive retention and a timeout are required")
@@ -110,8 +134,11 @@ func NewRepository(db Transactions, retention int64, timeout time.Duration) (*Re
 	return &Repository{db: db, keep: retention, timeout: timeout}, nil
 }
 
+// Operation is the kind of change a revision records.
 type Operation string
 
+// The kinds of change a revision can record. Create is the first revision of an
+// application, Delete its tombstone, and Rollback a copy of an earlier revision.
 const (
 	Create   Operation = "create"
 	Update   Operation = "update"
@@ -119,6 +146,10 @@ const (
 	Rollback Operation = "rollback"
 )
 
+// Mutation is one requested publication. Operation selects the kind of change;
+// Expected is the revision the caller saw, zero only for Create; YAML is the
+// complete source of a Create or Update; and Target is the revision a Rollback
+// copies. Publish validates the combination before it opens a transaction.
 type Mutation struct {
 	Application, Actor string
 	Operation          Operation

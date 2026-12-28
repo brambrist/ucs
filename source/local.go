@@ -8,11 +8,20 @@ import (
 	"github.com/brambrist/ucs/internal/propertypath"
 )
 
+// ParameterValue is the value of one parameter and whether that parameter
+// exists. An absent parameter has Present false and a nil Value. A parameter
+// that is present but set to YAML null has Present true and a nil Value, so
+// only Present distinguishes the two.
 type ParameterValue struct {
 	Present bool `yaml:"present"`
 	Value   any  `yaml:"value"`
 }
 
+// ParameterOrigin identifies the scope that supplies a parameter. Scope is
+// "server" for a host, "zone" for a zone, "dc" for a data center and "default"
+// for the application-wide scope, which is also reported when no scope overrides
+// the parameter and the schema default supplies it; DC, Zone and Host name that
+// scope inside the application and are empty where they do not apply.
 type ParameterOrigin struct {
 	Scope string `yaml:"scope"`
 	DC    string `yaml:"dc,omitempty"`
@@ -20,6 +29,14 @@ type ParameterOrigin struct {
 	Host  string `yaml:"host,omitempty"`
 }
 
+// ParameterProvenance reports where a parameter takes its value from, for one
+// selector. Effective is the value the selector resolves to and Local the
+// value overridden at the selector's own scope. Inherited is the value at the
+// scope directly above it; an application-wide selector has none, so there
+// Local repeats Effective and Inherited is absent. Source is the nearest scope,
+// counted from the selector upward, that overrides the parameter, and is nil
+// when the parameter is absent. An element of a sequence belongs to the scope
+// that supplied the whole sequence.
 type ParameterProvenance struct {
 	Effective ParameterValue   `yaml:"effective"`
 	Local     ParameterValue   `yaml:"local"`
@@ -51,6 +68,13 @@ func (s *Source) LocalYAML(selector ucs.Selector) ([]byte, error) {
 	return EncodeDocument(mappingAt(local, overridePath(selector)))
 }
 
+// Provenance reports, for the parameter at path, where selector takes its value
+// from. path follows the property path syntax of ucs.Snapshot.Lookup.
+//
+// Provenance returns the error of ctx when it has ended, ErrInvalidSelector or
+// an absent application for a selector outside this source, an error for a path
+// that does not parse, and an error when the path addresses a mapping instead
+// of a parameter.
 func (s *Source) Provenance(ctx context.Context, selector ucs.Selector, path string) (ParameterProvenance, error) {
 	var result ParameterProvenance
 	if err := ctx.Err(); err != nil {

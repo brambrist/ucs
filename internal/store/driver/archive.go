@@ -24,6 +24,9 @@ func (t *transaction) LockNamespace() error {
 	return err
 }
 
+// ExportNamespace returns every head and every retained revision of the
+// database as one snapshot, read in a single transaction. It returns
+// store.ErrArchiveTooLarge when the namespace exceeds store.MaxArchiveBytes.
 func (a *Adapter) ExportNamespace(ctx context.Context) (store.ArchiveSnapshot, error) {
 	var snapshot store.ArchiveSnapshot
 	err := a.WithinTransaction(ctx, func(tx store.Transaction) error {

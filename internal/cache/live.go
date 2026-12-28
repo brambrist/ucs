@@ -34,6 +34,8 @@ type Live struct {
 	maxEntries, maxBytes, used int
 }
 
+// NewLive returns a Live cache over reader that holds at most maxEntries
+// snapshots and maxBytes of YAML in total; reader loads the misses.
 func NewLive(reader ucs.Reader, maxEntries, maxBytes int) *Live {
 	return &Live{reader: reader, maxEntries: maxEntries, maxBytes: maxBytes, entries: make(map[ucs.Selector]*list.Element), pending: make(map[ucs.Selector]*flight)}
 }
@@ -69,6 +71,10 @@ func (c *Live) Publish(set *WarmSet, at time.Time) {
 	}
 }
 
+// Invalidate drops every cached snapshot of the application app and marks the
+// fills in flight for it as stale, so that their waiters load again instead of
+// receiving a value read before the invalidation. An empty app invalidates
+// every application.
 func (c *Live) Invalidate(app string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -91,6 +97,13 @@ func (c *Live) invalidate(app string) {
 
 func clone(v ucs.Snapshot) ucs.Snapshot { v.YAML = bytes.Clone(v.YAML); return v }
 
+// Resolve returns the snapshot for key: from the cache while its entry is
+// fresh, and otherwise by loading it through the reader. Concurrent misses share
+// one load, and a caller that waits for a load whose owner was canceled, or
+// whose value was invalidated meanwhile, loads again on its own.
+//
+// Resolve returns the error of key.Validate for an invalid selector, the error
+// of the load, or the error of ctx when it ends first.
 func (c *Live) Resolve(ctx context.Context, key ucs.Selector) (ucs.Snapshot, error) {
 	if err := key.Validate(); err != nil {
 		return ucs.Snapshot{}, err

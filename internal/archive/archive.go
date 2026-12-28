@@ -36,6 +36,11 @@ type entry struct {
 	SHA256       string `json:"sha256,omitempty"`
 }
 
+// Encode writes snapshot as a UCS archive: an uncompressed tar file holding a
+// versioned JSON manifest, the SHA-256 checksum of the manifest and one YAML
+// file per live revision. The snapshot is validated first, so an inconsistent
+// one is never encoded. Encode returns store.ErrArchiveTooLarge when the
+// archive would exceed store.MaxArchiveBytes.
 func Encode(snapshot store.ArchiveSnapshot) ([]byte, error) {
 	if err := validate(snapshot); err != nil {
 		return nil, err
@@ -77,6 +82,11 @@ func Encode(snapshot store.ArchiveSnapshot) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
+// Decode reads a UCS archive from input and returns the namespace it holds.
+// Everything it reads is checked: the end marker, the entry names and formats,
+// the manifest checksum, the revision sequence and lifecycle, and every source
+// document; any deviation is an error. It returns store.ErrArchiveTooLarge when
+// the archive exceeds store.MaxArchiveBytes.
 func Decode(input io.Reader) (store.ArchiveSnapshot, error) {
 	var snapshot store.ArchiveSnapshot
 	data, err := io.ReadAll(io.LimitReader(input, store.MaxArchiveBytes+1))

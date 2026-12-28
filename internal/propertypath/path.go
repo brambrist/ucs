@@ -1,3 +1,6 @@
+// Package propertypath parses and evaluates the property paths that address
+// one parameter inside a decoded configuration, as ucs.Snapshot.Lookup accepts
+// them: dotted keys, bracketed sequence indices and JSON-quoted keys.
 package propertypath
 
 import (
@@ -7,6 +10,9 @@ import (
 	"strings"
 )
 
+// Step is one segment of a parsed property path: a key of a mapping, or an
+// index into a sequence. For a key, Key holds it and Indexed is false; for an
+// index, Indexed is true and Index holds it. Parse produces the steps of a path.
 type Step struct {
 	Key     string
 	Index   int
@@ -67,6 +73,11 @@ func Parse(path string) ([]Step, error) {
 	}
 }
 
+// Lookup follows steps from value, a document decoded into YAML's native Go
+// types (map[string]any mappings and []any sequences), and returns the value
+// reached and whether it exists. It returns false as soon as a key is missing,
+// a value is not the kind the step descends into, or an index is out of range.
+// A value that is present but null is returned as nil and true.
 func Lookup(value any, steps []Step) (any, bool) {
 	for _, step := range steps {
 		if step.Indexed {
