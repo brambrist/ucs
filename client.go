@@ -66,7 +66,7 @@ type Reader interface {
 
 // SingleAttemptReader resolves a selector in exactly one attempt. The caller
 // owns retries and bounds the attempt with the context, which is how a server
-// honours a forwarded deadline instead of applying its own read policy.
+// honors a forwarded deadline instead of applying its own read policy.
 type SingleAttemptReader interface {
 	ResolveOnce(context.Context, Selector) (Snapshot, error)
 }

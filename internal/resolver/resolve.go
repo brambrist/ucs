@@ -64,9 +64,9 @@ func cloneArray(values []any) []any {
 	for i, value := range values {
 		switch v := value.(type) {
 		case map[string]any:
-			copy := make(map[string]any, len(v))
-			overlay(copy, v)
-			result[i] = copy
+			cloned := make(map[string]any, len(v))
+			overlay(cloned, v)
+			result[i] = cloned
 		case []any:
 			result[i] = cloneArray(v)
 		default:

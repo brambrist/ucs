@@ -29,7 +29,7 @@ import (
 )
 
 // Run dispatches the ucsd command line and blocks until the command finishes
-// or ctx is cancelled. args excludes the program name, getenv resolves the
+// or ctx is canceled. args excludes the program name, getenv resolves the
 // process environment, stderr receives flag usage, and logger receives
 // diagnostics. Run returns nil when a command prints help or completes, and an
 // error for every failure; the caller decides the exit code.
