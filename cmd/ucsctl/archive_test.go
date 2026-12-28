@@ -20,8 +20,8 @@ import (
 	"github.com/brambrist/ucs/internal/admin"
 	"github.com/brambrist/ucs/internal/archive"
 	"github.com/brambrist/ucs/internal/logging"
-	store "github.com/brambrist/ucs/internal/store/mongo"
-	"github.com/brambrist/ucs/internal/store/mongo/driver"
+	"github.com/brambrist/ucs/internal/store"
+	"github.com/brambrist/ucs/internal/store/driver"
 )
 
 func TestArchiveRoundTrip(t *testing.T) {

@@ -15,8 +15,8 @@ import (
 
 	"github.com/brambrist/ucs"
 	"github.com/brambrist/ucs/internal/cache"
-	store "github.com/brambrist/ucs/internal/store/mongo"
-	"github.com/brambrist/ucs/internal/store/mongo/driver"
+	"github.com/brambrist/ucs/internal/store"
+	"github.com/brambrist/ucs/internal/store/driver"
 	"github.com/brambrist/ucs/source"
 )
 

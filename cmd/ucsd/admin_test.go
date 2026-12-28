@@ -10,7 +10,7 @@ import (
 
 	"github.com/brambrist/ucs"
 	"github.com/brambrist/ucs/internal/admin"
-	store "github.com/brambrist/ucs/internal/store/mongo"
+	"github.com/brambrist/ucs/internal/store"
 	"github.com/brambrist/ucs/source"
 )
 

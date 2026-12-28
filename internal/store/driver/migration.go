@@ -9,7 +9,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
-	store "github.com/brambrist/ucs/internal/store/mongo"
+	"github.com/brambrist/ucs/internal/store"
 )
 
 // MigrateLegacy converts retained BSON-binary YAML revisions in place. Each

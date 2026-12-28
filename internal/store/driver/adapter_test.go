@@ -14,8 +14,8 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
-	store "github.com/brambrist/ucs/internal/store/mongo"
-	"github.com/brambrist/ucs/internal/store/mongo/driver"
+	"github.com/brambrist/ucs/internal/store"
+	"github.com/brambrist/ucs/internal/store/driver"
 	"github.com/brambrist/ucs/source"
 )
 
@@ -66,7 +66,7 @@ func TestReplicaSet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile("../../../../specs/001-unified-config/examples/checkout.yaml")
+	data, err := os.ReadFile("../../../specs/001-unified-config/examples/checkout.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

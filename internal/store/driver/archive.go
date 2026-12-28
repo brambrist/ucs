@@ -8,7 +8,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
-	store "github.com/brambrist/ucs/internal/store/mongo"
+	"github.com/brambrist/ucs/internal/store"
 )
 
 var errNamespaceRace = errors.New("concurrent namespace lock initialization")

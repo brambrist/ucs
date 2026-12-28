@@ -21,8 +21,8 @@ import (
 	"github.com/brambrist/ucs/internal/admin"
 	"github.com/brambrist/ucs/internal/buildinfo"
 	"github.com/brambrist/ucs/internal/logging"
-	store "github.com/brambrist/ucs/internal/store/mongo"
-	"github.com/brambrist/ucs/internal/store/mongo/driver"
+	"github.com/brambrist/ucs/internal/store"
+	"github.com/brambrist/ucs/internal/store/driver"
 
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"

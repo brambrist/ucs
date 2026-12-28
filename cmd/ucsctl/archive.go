@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/brambrist/ucs/internal/archive"
-	store "github.com/brambrist/ucs/internal/store/mongo"
+	"github.com/brambrist/ucs/internal/store"
 )
 
 func runArchive(ctx context.Context, command string, args []string, stdout io.Writer, logger *slog.Logger) error {

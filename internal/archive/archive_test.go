@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	store "github.com/brambrist/ucs/internal/store/mongo"
+	"github.com/brambrist/ucs/internal/store"
 )
 
 func TestDecodeRejectsDamagedArchive(t *testing.T) {

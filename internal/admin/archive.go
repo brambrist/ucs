@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/brambrist/ucs/internal/archive"
-	store "github.com/brambrist/ucs/internal/store/mongo"
+	"github.com/brambrist/ucs/internal/store"
 )
 
 type archiveStore interface {

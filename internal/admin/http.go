@@ -12,7 +12,7 @@ import (
 	"strconv"
 
 	"github.com/brambrist/ucs"
-	store "github.com/brambrist/ucs/internal/store/mongo"
+	"github.com/brambrist/ucs/internal/store"
 	"github.com/brambrist/ucs/source"
 )
 
