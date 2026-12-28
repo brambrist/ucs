@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/brambrist/ucs/internal/buildinfo"
 	"github.com/brambrist/ucs/internal/logging"
 	"github.com/brambrist/ucs/source"
 )
@@ -48,6 +49,10 @@ func main() {
 func run(ctx context.Context, args []string, stdout io.Writer, logger *slog.Logger) error {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		_, err := io.WriteString(stdout, usage)
+		return err
+	}
+	if len(args) == 1 && args[0] == "--version" {
+		_, err := fmt.Fprintf(stdout, "%s\n", buildinfo.Describe("ucsctl"))
 		return err
 	}
 	if len(args) == 0 {

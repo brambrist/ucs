@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/brambrist/ucs/internal/admin"
+	"github.com/brambrist/ucs/internal/buildinfo"
 	"github.com/brambrist/ucs/internal/logging"
 	store "github.com/brambrist/ucs/internal/store/mongo"
 	"github.com/brambrist/ucs/internal/store/mongo/driver"
@@ -215,6 +216,16 @@ func TestDownloadWriteFailurePreservesDestination(t *testing.T) {
 	}
 	if err := writeDownload("-", failingWriter{}, []byte("download")); !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatalf("write error = %v, want ErrClosedPipe", err)
+	}
+}
+
+func TestVersionFlag(t *testing.T) {
+	var stdout bytes.Buffer
+	if err := run(t.Context(), []string{"--version"}, &stdout, logging.New(io.Discard, "ucsctl", 0)); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := stdout.String(), buildinfo.Describe("ucsctl")+"\n"; got != want {
+		t.Fatalf("--version printed %q, want %q", got, want)
 	}
 }
 

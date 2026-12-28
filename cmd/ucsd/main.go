@@ -19,6 +19,7 @@ import (
 	"github.com/brambrist/ucs"
 	"github.com/brambrist/ucs/embedded"
 	"github.com/brambrist/ucs/internal/admin"
+	"github.com/brambrist/ucs/internal/buildinfo"
 	"github.com/brambrist/ucs/internal/logging"
 	store "github.com/brambrist/ucs/internal/store/mongo"
 	"github.com/brambrist/ucs/internal/store/mongo/driver"
@@ -38,6 +39,10 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, logger *slog.Logger) error {
+	if len(args) == 1 && args[0] == "--version" {
+		_, err := fmt.Println(buildinfo.Describe("ucsd"))
+		return err
+	}
 	if len(args) > 0 && args[0] == "agent" {
 		return runAgent(ctx, args[1:], logger)
 	}
