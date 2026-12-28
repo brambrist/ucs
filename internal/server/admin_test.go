@@ -19,7 +19,7 @@ func testAdministrativeLifecycle(t *testing.T, ctx context.Context, repo *store.
 	const collection = "/admin/v1/applications"
 	const item = collection + "/" + app
 	const actor = "lifecycle-operator"
-	const credential = "lifecycle-fixture"
+	const credential = "lifecycle-fixture" //nolint:gosec // a test fixture, not a credential
 	body := bytes.Replace(fixture, []byte("application: checkout"), []byte("application: "+app), 1)
 	operator := http.NewServeMux()
 	admin.RegisterSourceRoutes(operator, repo, app, actor, credential, nil)

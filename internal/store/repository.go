@@ -51,6 +51,18 @@ type Revision struct {
 	RollbackFrom int64
 }
 
+// SnapshotRevision converts a stored revision number into the unsigned form
+// that snapshots and parsed sources carry. It returns an error for a number
+// below one, which only corrupted storage can hold: Publish numbers revisions
+// from one and archive validation rejects anything lower. Converting such a
+// number directly would wrap into an enormous revision instead of failing.
+func SnapshotRevision(number int64) (uint64, error) {
+	if number < 1 {
+		return 0, fmt.Errorf("stored revision number %d is not positive", number)
+	}
+	return uint64(number), nil
+}
+
 // RevisionMetadata describes a retained revision without its source document.
 type RevisionMetadata struct {
 	Number    int64     `json:"revision"`

@@ -136,7 +136,7 @@ func TestFailedDownload(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer redirect.Close()
-	const credential = "operator-negative-fixture"
+	const credential = "operator-negative-fixture" //nolint:gosec // a test fixture, not a credential
 	t.Setenv("UCS_ADMIN_TOKEN", credential)
 	for _, test := range []struct {
 		name, want string

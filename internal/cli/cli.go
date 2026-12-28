@@ -131,7 +131,7 @@ func Run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		}
 		target := client.base.JoinPath("admin", "v1", "applications", url.PathEscape(application))
 		if *revision > 0 {
-			target = target.JoinPath("versions", strconv.FormatInt(*revision, 10))
+			target = target.JoinPath("versions", url.PathEscape(strconv.FormatInt(*revision, 10)))
 		}
 		resp, err := client.request(ctx, http.MethodGet, target, "", "", "", nil)
 		if err != nil {

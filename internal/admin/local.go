@@ -47,7 +47,11 @@ func registerLocalRoutes(mux *http.ServeMux, repo *store.Repository, application
 			if writeReadError(w, err) {
 				return
 			}
-			src, err := source.Parse(revision.YAML, uint64(revision.Number))
+			number, err := store.SnapshotRevision(revision.Number)
+			if writeReadError(w, err) {
+				return
+			}
+			src, err := source.Parse(revision.YAML, number)
 			if writeReadError(w, err) {
 				return
 			}
@@ -129,5 +133,5 @@ func writeYAML(w http.ResponseWriter, body []byte, revision int64, err error) {
 	}
 	w.Header().Set("Content-Type", "application/yaml")
 	w.Header().Set("ETag", revisionETag(revision))
-	_, _ = w.Write(body)
+	_, _ = w.Write(body) //nolint:gosec // the body is YAML served as application/yaml (set above), never rendered as HTML
 }

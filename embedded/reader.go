@@ -73,7 +73,11 @@ func (l loader) Resolve(ctx context.Context, s ucs.Selector) (ucs.Snapshot, erro
 		}
 		return ucs.Snapshot{}, err
 	}
-	src, err := source.Parse(v.YAML, uint64(v.Number))
+	number, err := store.SnapshotRevision(v.Number)
+	if err != nil {
+		return ucs.Snapshot{}, err
+	}
+	src, err := source.Parse(v.YAML, number)
 	if err != nil {
 		return ucs.Snapshot{}, err
 	}
@@ -185,7 +189,11 @@ func (r *Reader) warm(ctx context.Context) (*cache.WarmSet, error) {
 }
 
 func emitRevision(ctx context.Context, v store.Revision, emit func(ucs.Selector, ucs.Snapshot) error) error {
-	src, err := source.Parse(v.YAML, uint64(v.Number))
+	number, err := store.SnapshotRevision(v.Number)
+	if err != nil {
+		return err
+	}
+	src, err := source.Parse(v.YAML, number)
 	if err != nil {
 		return err
 	}
@@ -347,7 +355,7 @@ func (r *Reader) follow(stream *mongo.ChangeStream) {
 			select {
 			case <-r.ctx.Done():
 				return
-			case <-time.After(delay + rand.N(delay)):
+			case <-time.After(delay + rand.N(delay)): //nolint:gosec // jitter for the reconnect backoff need not be unpredictable
 			}
 			if len(token) == 0 {
 				r.live.Invalidate("")

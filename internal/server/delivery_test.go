@@ -107,7 +107,11 @@ func TestDeliveryParity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if snapshot.Revision != uint64(revision) {
+			want, err := store.SnapshotRevision(revision)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if snapshot.Revision != want {
 				t.Fatalf("revision = %d, want %d", snapshot.Revision, revision)
 			}
 			checkYAML(t, snapshot.YAML)
@@ -254,7 +258,11 @@ func TestDeliveryParity(t *testing.T) {
 			t.Fatalf("failed refresh changed the file: %q, err %v", data, err)
 		}
 
-		updatedSource, err := source.Parse(updated, uint64(next))
+		nextRevision, err := store.SnapshotRevision(next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		updatedSource, err := source.Parse(updated, nextRevision)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -401,7 +409,11 @@ func TestDeliveryParity(t *testing.T) {
 		if err != nil || head.Number != current.Number+1 || head.Actor != "scoped-operator" {
 			t.Fatalf("scoped patch revision = %d by %q, err %v", head.Number, head.Actor, err)
 		}
-		patched, err := source.Parse(head.YAML, uint64(head.Number))
+		patchedRevision, err := store.SnapshotRevision(head.Number)
+		if err != nil {
+			t.Fatal(err)
+		}
+		patched, err := source.Parse(head.YAML, patchedRevision)
 		if err != nil {
 			t.Fatal(err)
 		}

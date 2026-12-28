@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"time"
 
@@ -36,15 +37,15 @@ func runArchive(ctx context.Context, command string, args []string, getenv func(
 	if *path == "" {
 		return errors.New("an archive path is required")
 	}
-	tokenEnv := "UCS_RESTORE_TOKEN"
+	tokenEnv := "UCS_RESTORE_TOKEN" //nolint:gosec // an environment variable name, not a credential
 	if backup {
-		tokenEnv = "UCS_BACKUP_TOKEN"
+		tokenEnv = "UCS_BACKUP_TOKEN" //nolint:gosec // an environment variable name, not a credential
 	}
 	client, err := newAdminClient(getenv, tokenEnv, time.Minute)
 	if err != nil {
 		return err
 	}
-	target := client.base.JoinPath("admin", "v1", command)
+	target := client.base.JoinPath("admin", "v1", url.PathEscape(command))
 	if backup {
 		resp, err := client.request(ctx, http.MethodGet, target, "", "", "", nil)
 		if err != nil {

@@ -234,3 +234,16 @@ func TestIndeterminateCommit(t *testing.T) {
 		t.Fatalf("errors.As through a wrapper = %+v, want revision 7", commit)
 	}
 }
+
+func TestSnapshotRevision(t *testing.T) {
+	for number, want := range map[int64]uint64{1: 1, 42: 42, 1<<63 - 1: 1<<63 - 1} {
+		if got, err := SnapshotRevision(number); err != nil || got != want {
+			t.Fatalf("SnapshotRevision(%d) = %d, %v; want %d and no error", number, got, err, want)
+		}
+	}
+	for _, number := range []int64{0, -1, -1 << 63} {
+		if got, err := SnapshotRevision(number); err == nil || got != 0 {
+			t.Fatalf("SnapshotRevision(%d) = %d, %v; want zero and an error", number, got, err)
+		}
+	}
+}
