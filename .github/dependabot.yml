@@ -1,0 +1,28 @@
+# Dependabot opens one pull request per dependency update, on a weekly schedule.
+#
+# Pending: the documentation stage adds its tooling under tools/docs with an
+# npm entry of its own:
+#
+#   - package-ecosystem: npm
+#     directory: /tools/docs
+#     schedule:
+#       interval: weekly
+version: 2
+updates:
+  # Modules in go.mod: runtime dependencies and the go tool dependencies.
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+
+  # Actions used by .github/workflows/*.yml, by the major tags they name.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+
+  # Base images of build/Dockerfile.
+  - package-ecosystem: docker
+    directory: /build
+    schedule:
+      interval: weekly
