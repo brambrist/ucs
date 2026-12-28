@@ -30,7 +30,7 @@ func TestFetchRetryAndConditionalRead(t *testing.T) {
 			w.Header().Set("ETag", `"rev2"`)
 			w.Header().Set("X-UCS-Revision", "2")
 			w.Header().Set("Content-Type", "application/yaml")
-			fmt.Fprintln(w, "enabled: true")
+			_, _ = fmt.Fprintln(w, "enabled: true")
 		case 3:
 			if r.Header.Get("If-None-Match") != `"rev2"` {
 				t.Error("expected conditional read")

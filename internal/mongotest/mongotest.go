@@ -153,7 +153,7 @@ func ensurePrimary(ctx context.Context, uri string, opts *options.ClientOptions)
 	}
 	shutdown, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
 	defer cancel()
-	defer probe.Disconnect(shutdown)
+	defer func() { _ = probe.Disconnect(shutdown) }()
 	admin := probe.Database("admin")
 	hello := func(ctx context.Context) (replicaSetState, error) {
 		var state replicaSetState

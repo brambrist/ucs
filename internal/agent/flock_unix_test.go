@@ -16,7 +16,7 @@ func TestAcquireLockIsExclusive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer owner.Close()
+	defer func() { _ = owner.Close() }()
 	if err := acquireLock(owner); err != nil {
 		t.Fatalf("first acquireLock: %v", err)
 	}
@@ -24,7 +24,7 @@ func TestAcquireLockIsExclusive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rival.Close()
+	defer func() { _ = rival.Close() }()
 	if err := acquireLock(rival); !errors.Is(err, syscall.EWOULDBLOCK) {
 		t.Fatalf("second acquireLock = %v, want EWOULDBLOCK", err)
 	}

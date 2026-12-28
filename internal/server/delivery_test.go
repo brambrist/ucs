@@ -123,7 +123,7 @@ func TestDeliveryParity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK || resp.Header.Get("X-UCS-Revision") != strconv.FormatInt(revision, 10) {
 			t.Fatalf("status = %d, revision = %q, want 200 and %d", resp.StatusCode, resp.Header.Get("X-UCS-Revision"), revision)
 		}

@@ -21,7 +21,7 @@ func (a *Adapter) MigrateLegacy(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer cursor.Close(ctx)
+	defer func() { _ = cursor.Close(ctx) }()
 	count := 0
 	for cursor.Next(ctx) {
 		var item struct {

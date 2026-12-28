@@ -47,7 +47,7 @@ func shutdown(address string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	defer client.Disconnect(ctx)
+	defer func() { _ = client.Disconnect(ctx) }()
 	admin := client.Database("admin")
 	if err := admin.RunCommand(ctx, bson.D{{Key: "hello", Value: 1}}).Err(); err != nil {
 		return fmt.Errorf("no MongoDB server reachable at %s: %w", address, err)

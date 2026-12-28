@@ -98,7 +98,7 @@ func Run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		if err != nil {
 			return err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != status {
 			return responseError(resp.StatusCode)
 		}
@@ -137,7 +137,7 @@ func Run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		if err != nil {
 			return err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK {
 			return responseError(resp.StatusCode)
 		}
@@ -287,7 +287,7 @@ func readUpload(path string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open upload: %w", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	return readSource(file)
 }
 
@@ -314,7 +314,9 @@ func writeDownload(path string, stdout io.Writer, data []byte) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(file.Name())
+	// Leak guard for the error paths: the success path renames the file away
+	// after a checked Close, so the removal then finds nothing to remove.
+	defer func() { _ = os.Remove(file.Name()) }()
 	_, writeErr := file.Write(data)
 	if writeErr == nil {
 		writeErr = file.Sync()

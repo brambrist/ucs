@@ -43,7 +43,7 @@ func (t *transaction) exportNamespace() (store.ArchiveSnapshot, error) {
 	if err != nil {
 		return snapshot, err
 	}
-	defer heads.Close(t.ctx)
+	defer func() { _ = heads.Close(t.ctx) }()
 	remaining := store.MaxArchiveBytes
 	for heads.Next(t.ctx) {
 		var head store.ArchiveHead
@@ -64,7 +64,7 @@ func (t *transaction) exportNamespace() (store.ArchiveSnapshot, error) {
 	if err != nil {
 		return snapshot, err
 	}
-	defer revisions.Close(t.ctx)
+	defer func() { _ = revisions.Close(t.ctx) }()
 	for revisions.Next(t.ctx) {
 		var record storedRevision
 		if err := revisions.Decode(&record); err != nil {

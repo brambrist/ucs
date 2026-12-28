@@ -207,7 +207,7 @@ func (t *transaction) scan(visit func(store.Revision) error) error {
 	if err != nil {
 		return err
 	}
-	defer cursor.Close(t.ctx)
+	defer func() { _ = cursor.Close(t.ctx) }()
 	for cursor.Next(t.ctx) {
 		var h struct {
 			Application string `bson:"_id"`

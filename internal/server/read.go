@@ -31,7 +31,7 @@ func readSelectorGrants(path string) (map[ucs.Selector]struct{}, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	decoder := json.NewDecoder(file)
 	decoder.DisallowUnknownFields()
 	var selectors []ucs.Selector

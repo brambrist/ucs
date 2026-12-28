@@ -31,7 +31,7 @@ func RunFile(ctx context.Context, reader *remote.Reader, selector ucs.Selector, 
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	if err := acquireLock(lock); err != nil {
 		return err
 	}
@@ -89,8 +89,11 @@ func publish(output string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(temp.Name())
-	defer temp.Close()
+	// The success path closes the file explicitly, with the error checked,
+	// before the rename. These are only leak guards for the error paths, where
+	// the temporary file is discarded anyway.
+	defer func() { _ = os.Remove(temp.Name()) }()
+	defer func() { _ = temp.Close() }()
 	if _, err := temp.Write(data); err != nil {
 		return err
 	}
@@ -111,6 +114,6 @@ func syncDir(dir string) error {
 	if err != nil {
 		return err
 	}
-	defer handle.Close()
+	defer func() { _ = handle.Close() }()
 	return handle.Sync()
 }

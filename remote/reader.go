@@ -107,7 +107,7 @@ func (r *Reader) fetch(ctx context.Context, s ucs.Selector, etag string) (ucs.Sn
 	if err != nil {
 		return ucs.Snapshot{}, "", false, errors.Join(ucs.ErrUnavailable, err)
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	switch res.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotModified:

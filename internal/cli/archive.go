@@ -50,7 +50,7 @@ func runArchive(ctx context.Context, command string, args []string, getenv func(
 		if err != nil {
 			return err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK {
 			return responseError(resp.StatusCode)
 		}
@@ -79,7 +79,7 @@ func runArchive(ctx context.Context, command string, args []string, getenv func(
 	if err != nil {
 		return fmt.Errorf("open restore archive: %w", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	data, err := readArchive(file)
 	if err != nil {
 		return err
@@ -88,7 +88,7 @@ func runArchive(ctx context.Context, command string, args []string, getenv func(
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusNoContent {
 		return responseError(resp.StatusCode)
 	}
