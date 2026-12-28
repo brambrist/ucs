@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -17,7 +17,7 @@ import (
 	"github.com/brambrist/ucs/internal/store"
 )
 
-func runArchive(ctx context.Context, command string, args []string, stdout io.Writer, logger *slog.Logger) error {
+func runArchive(ctx context.Context, command string, args []string, getenv func(string) string, stdout io.Writer, logger *slog.Logger) error {
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	backup := command == "backup"
@@ -40,7 +40,7 @@ func runArchive(ctx context.Context, command string, args []string, stdout io.Wr
 	if backup {
 		tokenEnv = "UCS_BACKUP_TOKEN"
 	}
-	client, err := newAdminClient(tokenEnv, time.Minute)
+	client, err := newAdminClient(getenv, tokenEnv, time.Minute)
 	if err != nil {
 		return err
 	}

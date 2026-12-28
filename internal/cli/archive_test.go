@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -90,7 +90,7 @@ func TestArchiveRoundTrip(t *testing.T) {
 	logger := logging.New(&diagnostics, "ucsctl", 0)
 	var backup bytes.Buffer
 	t.Setenv("UCS_ADMIN_URL", originURL)
-	if err := run(ctx, []string{"backup"}, &backup, logger); err != nil {
+	if err := Run(ctx, []string{"backup"}, os.Getenv, &backup, logger); err != nil {
 		t.Fatal(err)
 	}
 	snapshot, err := archive.Decode(bytes.NewReader(backup.Bytes()))
@@ -118,14 +118,14 @@ func TestArchiveRoundTrip(t *testing.T) {
 		destination, repo, endpoint := newNamespace(t)
 		t.Setenv("UCS_ADMIN_URL", endpoint)
 		var stdout bytes.Buffer
-		if err := run(ctx, []string{"restore", "--from", badPath}, &stdout, logger); err == nil || !strings.Contains(err.Error(), "HTTP 422") {
+		if err := Run(ctx, []string{"restore", "--from", badPath}, os.Getenv, &stdout, logger); err == nil || !strings.Contains(err.Error(), "HTTP 422") {
 			t.Fatalf("corrupt restore error = %v", err)
 		}
 		empty, err := destination.ExportNamespace(ctx)
 		if err != nil || len(empty.Heads) != 0 || len(empty.Revisions) != 0 {
 			t.Fatalf("corrupt restore changed destination: %v", err)
 		}
-		if err := run(ctx, []string{"restore", "--from", path}, &stdout, logger); err != nil {
+		if err := Run(ctx, []string{"restore", "--from", path}, os.Getenv, &stdout, logger); err != nil {
 			t.Fatal(err)
 		}
 		if stdout.Len() != 0 {
@@ -137,11 +137,11 @@ func TestArchiveRoundTrip(t *testing.T) {
 		if _, err := repo.Version(ctx, "checkout", 1); !errors.Is(err, store.ErrMissing) {
 			t.Fatalf("pruned revision became visible: %v", err)
 		}
-		if err := run(ctx, []string{"restore", "--from", path}, io.Discard, logger); err == nil || !strings.Contains(err.Error(), "HTTP 409") {
+		if err := Run(ctx, []string{"restore", "--from", path}, os.Getenv, io.Discard, logger); err == nil || !strings.Contains(err.Error(), "HTTP 409") {
 			t.Fatalf("populated restore error = %v", err)
 		}
 		rebuiltPath := filepath.Join(t.TempDir(), "rebuilt.tar")
-		if err := run(ctx, []string{"backup", "--out", rebuiltPath}, &stdout, logger); err != nil {
+		if err := Run(ctx, []string{"backup", "--out", rebuiltPath}, os.Getenv, &stdout, logger); err != nil {
 			t.Fatal(err)
 		}
 		rebuilt, err := os.ReadFile(rebuiltPath)

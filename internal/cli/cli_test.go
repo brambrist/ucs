@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -96,7 +96,7 @@ func TestSourceRoundTrip(t *testing.T) {
 		t.Helper()
 		stdout.Reset()
 		stderr.Reset()
-		if err := run(ctx, args, &stdout, logger); err != nil {
+		if err := Run(ctx, args, os.Getenv, &stdout, logger); err != nil {
 			t.Fatal(err)
 		}
 		if !bytes.Equal(stdout.Bytes(), want) {
@@ -128,7 +128,7 @@ func TestSourceRoundTrip(t *testing.T) {
 	if err != nil || !bytes.Equal(history, canonical(fixture)) {
 		t.Fatalf("retained source did not round-trip: %v", err)
 	}
-	if err := run(ctx, []string{"upload", sourcePath, "--if-match", `"r1"`}, &stdout, logger); err == nil ||
+	if err := Run(ctx, []string{"upload", sourcePath, "--if-match", `"r1"`}, os.Getenv, &stdout, logger); err == nil ||
 		!strings.Contains(err.Error(), "HTTP 412") {
 		t.Fatalf("stale upload error = %v, want HTTP 412", err)
 	}
@@ -139,7 +139,7 @@ func TestSourceRoundTrip(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := run(ctx, []string{"download", "checkout", "--revision", "3", "--out", historyPath}, &stdout, logger); err == nil ||
+	if err := Run(ctx, []string{"download", "checkout", "--revision", "3", "--out", historyPath}, os.Getenv, &stdout, logger); err == nil ||
 		!strings.Contains(err.Error(), "tombstone") {
 		t.Fatalf("tombstone download error = %v", err)
 	}
@@ -185,7 +185,7 @@ func TestFailedDownload(t *testing.T) {
 			defer server.Close()
 			t.Setenv("UCS_ADMIN_URL", server.URL)
 			var stdout bytes.Buffer
-			err := run(t.Context(), []string{"download", "checkout"}, &stdout, logging.New(io.Discard, "ucsctl", 0))
+			err := Run(t.Context(), []string{"download", "checkout"}, os.Getenv, &stdout, logging.New(io.Discard, "ucsctl", 0))
 			if err == nil || !strings.Contains(err.Error(), test.want) || strings.Contains(err.Error(), credential) {
 				t.Fatalf("unexpected download error: %v", err)
 			}
@@ -222,7 +222,7 @@ func TestDownloadWriteFailurePreservesDestination(t *testing.T) {
 
 func TestVersionFlag(t *testing.T) {
 	var stdout bytes.Buffer
-	if err := run(t.Context(), []string{"--version"}, &stdout, logging.New(io.Discard, "ucsctl", 0)); err != nil {
+	if err := Run(t.Context(), []string{"--version"}, os.Getenv, &stdout, logging.New(io.Discard, "ucsctl", 0)); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := stdout.String(), buildinfo.Describe("ucsctl")+"\n"; got != want {
