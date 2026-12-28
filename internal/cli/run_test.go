@@ -23,7 +23,7 @@ func TestRunRequiresCredentials(t *testing.T) {
 	if err := os.WriteFile(sourcePath, checkoutFixture(t), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	for _, test := range []struct {
 		name string
 		args []string

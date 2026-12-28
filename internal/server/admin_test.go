@@ -14,7 +14,7 @@ import (
 	"github.com/brambrist/ucs/source"
 )
 
-func testAdministrativeLifecycle(t *testing.T, ctx context.Context, repo *store.Repository, fixture []byte) {
+func testAdministrativeLifecycle(ctx context.Context, t *testing.T, repo *store.Repository, fixture []byte) {
 	const app = "lifecycle-checkout"
 	const collection = "/admin/v1/applications"
 	const item = collection + "/" + app

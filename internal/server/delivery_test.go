@@ -139,7 +139,7 @@ func TestDeliveryParity(t *testing.T) {
 	})
 
 	t.Run("remote read budget", func(t *testing.T) {
-		testRemoteReadBudget(t, ctx, db)
+		testRemoteReadBudget(ctx, t, db)
 	})
 
 	t.Run("exact read selector grants", func(t *testing.T) {
@@ -297,7 +297,7 @@ func TestDeliveryParity(t *testing.T) {
 		})
 	})
 	t.Run("administrative lifecycle", func(t *testing.T) {
-		testAdministrativeLifecycle(t, ctx, repo, input)
+		testAdministrativeLifecycle(ctx, t, repo, input)
 	})
 	t.Run("administrative source replacement", func(t *testing.T) {
 		adminSelector := selector
@@ -455,7 +455,7 @@ func (w deliveryWarnings) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func testRemoteReadBudget(t *testing.T, ctx context.Context, db *mongo.Database) {
+func testRemoteReadBudget(ctx context.Context, t *testing.T, db *mongo.Database) {
 	name := db.Name() + "_read_budget"
 	var reads, requests atomic.Int32
 	var block atomic.Bool
