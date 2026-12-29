@@ -1,0 +1,55 @@
+# OpenAPI contract of the UCS HTTP API (ucsd). This file is the single source
+# of the REST reference in the documentation (docs/reference/rest-api.md renders
+# it) and is linted by `make docs-api-lint` (spectral, .spectral.yaml).
+#
+# Status: stub. It only declares the readiness probe so the tooling has a valid
+# document to build and lint; the full administrative and runtime API is
+# written from internal/server (see specs/001-unified-config/interfaces.md).
+openapi: 3.1.0
+
+info:
+  title: UCS API
+  summary: Runtime and administrative HTTP API of the UCS read server.
+  description: >-
+    `ucsd` serves resolved configuration to workloads and an authenticated
+    administrative API to operators. Unless a server is documented here, it is
+    not part of the contract.
+  version: 0.1.0
+  contact:
+    name: UCS maintainers
+    url: https://github.com/brambrist/ucs
+servers:
+  - url: http://127.0.0.1:8080
+    description: Default loopback listener of `ucsd server`
+
+tags:
+  - name: health
+    description: Process probes that need no credentials.
+
+paths:
+  /readyz:
+    get:
+      tags: [health]
+      operationId: getReadiness
+      summary: Report whether the server may receive traffic
+      description: >-
+        Readiness tracks warmup and subscription availability: the server is
+        ready once it warmed every live configuration and its change stream is
+        subscribed. The probe needs no credentials.
+      security: []
+      responses:
+        "200":
+          description: The server warmed its cache and follows changes.
+          content:
+            text/plain:
+              schema:
+                type: string
+                const: ready
+                examples: [ready]
+        "503":
+          description: The server is still warming up or lost its subscription.
+          content:
+            text/plain:
+              schema:
+                type: string
+                examples: [warming up]
