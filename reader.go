@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // Selector identifies an application and the optional scope of its overrides.
@@ -16,7 +17,7 @@ type Selector struct {
 	Host        string
 }
 
-// ErrInvalidSelector identifies a selector with missing required scope information.
+// ErrInvalidSelector identifies a selector with missing required scope information or with an application name that is not valid.
 var ErrInvalidSelector = errors.New("invalid selector")
 
 // ErrMissing reports that the requested application or revision does not
@@ -25,14 +26,28 @@ var ErrInvalidSelector = errors.New("invalid selector")
 var ErrMissing = errors.New("configuration or revision does not exist")
 
 // Validate checks whether the selector identifies a supported scope.
+//
+// The application must be a valid application name, and a host requires the
+// zone it is in. An application name is nonempty, is neither "." nor ".." and
+// contains no slash, so that it is always one path segment of the read API
+// and one key of the store. This is the only rule for application names in
+// UCS: a source declares one, a reader selects one and the service serves one
+// through the same validation.
 func (s Selector) Validate() error {
 	if s.Application == "" {
 		return fmt.Errorf("%w: application is required", ErrInvalidSelector)
+	}
+	if !validApplicationName(s.Application) {
+		return fmt.Errorf("%w: application %q is not a valid name: it must not be %q or %q or contain a slash", ErrInvalidSelector, s.Application, ".", "..")
 	}
 	if s.Host != "" && s.Zone == "" {
 		return fmt.Errorf("%w: host requires zone", ErrInvalidSelector)
 	}
 	return nil
+}
+
+func validApplicationName(name string) bool {
+	return name != "." && name != ".." && !strings.Contains(name, "/")
 }
 
 // Parents returns the selectors that s inherits from, most specific first: the

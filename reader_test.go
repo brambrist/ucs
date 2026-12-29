@@ -13,6 +13,7 @@ import (
 )
 
 func TestSelectorValidate(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		selector ucs.Selector
@@ -27,6 +28,7 @@ func TestSelectorValidate(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			err := tt.selector.Validate()
 			if tt.valid && err != nil {
 				t.Fatalf("unexpected validation error: %v", err)
@@ -38,7 +40,41 @@ func TestSelectorValidate(t *testing.T) {
 	}
 }
 
+// An application name is one path segment of the read API and one key of the
+// store; sources, readers and the service validate it through this one rule.
+func TestSelectorValidateApplicationName(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name        string
+		application string
+		valid       bool
+	}{
+		{"plain", "checkout", true},
+		{"dotted", "checkout.v2", true},
+		{"with spaces", "order service", true},
+		{"non-ASCII", "касса", true},
+		{"empty", "", false},
+		{"dot", ".", false},
+		{"dot-dot", "..", false},
+		{"slash", "team/checkout", false},
+		{"leading slash", "/checkout", false},
+		{"trailing slash", "checkout/", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := ucs.Selector{Application: tc.application, Zone: "dc1"}.Validate()
+			if tc.valid && err != nil {
+				t.Fatalf("valid name rejected: %v", err)
+			}
+			if !tc.valid && !errors.Is(err, ucs.ErrInvalidSelector) {
+				t.Fatalf("got %v, want ErrInvalidSelector", err)
+			}
+		})
+	}
+}
+
 func TestSelectorParents(t *testing.T) {
+	t.Parallel()
 	app := ucs.Selector{Application: "checkout"}
 	for _, tt := range []struct {
 		name     string
@@ -65,6 +101,7 @@ func TestSelectorParents(t *testing.T) {
 		{"application", app, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			if got := tt.selector.Parents(); !slices.Equal(got, tt.parents) {
 				t.Fatalf("Parents() = %v, want %v", got, tt.parents)
 			}
@@ -75,6 +112,7 @@ func TestSelectorParents(t *testing.T) {
 // The store and both readers must return one shared value: a caller may test
 // the error against whichever package it happens to import.
 func TestErrMissingIsShared(t *testing.T) {
+	t.Parallel()
 	for name, err := range map[string]error{"store": store.ErrMissing, "embedded": embedded.ErrMissing, "remote": remote.ErrMissing} {
 		if err != ucs.ErrMissing { //nolint:errorlint // identity is the point: a separate value that merely wraps ucs.ErrMissing must fail this test
 			t.Errorf("%s.ErrMissing is a different value than ucs.ErrMissing", name)

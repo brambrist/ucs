@@ -3,6 +3,8 @@ package source
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/brambrist/ucs"
 	"github.com/brambrist/ucs/internal/propertypath"
@@ -18,10 +20,10 @@ type ParameterValue struct {
 }
 
 // ParameterOrigin identifies the scope that supplies a parameter. Scope is
-// "server" for a host, "zone" for a zone, "dc" for a data center and "default"
-// for the application-wide scope, which is also reported when no scope overrides
-// the parameter and the schema default supplies it; DC, Zone and Host name that
-// scope inside the application and are empty where they do not apply.
+// "server" for a host, "zone" for a zone, "dc" for a data center, "global" for
+// the application-wide overrides and "default" when no override supplies the
+// parameter and the schema default does. DC, Zone and Host name the scope
+// inside the application and are empty where they do not apply.
 type ParameterOrigin struct {
 	Scope string `yaml:"scope"`
 	DC    string `yaml:"dc,omitempty"`
@@ -31,12 +33,13 @@ type ParameterOrigin struct {
 
 // ParameterProvenance reports where a parameter takes its value from, for one
 // selector. Effective is the value the selector resolves to and Local the
-// value overridden at the selector's own scope. Inherited is the value at the
-// scope directly above it; an application-wide selector has none, so there
-// Local repeats Effective and Inherited is absent. Source is the nearest scope,
-// counted from the selector upward, that overrides the parameter, and is nil
-// when the parameter is absent. An element of a sequence belongs to the scope
-// that supplied the whole sequence.
+// value overridden at the selector's own scope, which the application-wide
+// overrides are for an application-wide selector. Inherited is the value at
+// the scope directly above it; an application-wide selector has none, so
+// there Inherited is absent. Source is the nearest scope, counted from the
+// selector upward, that overrides the parameter, and the schema default when
+// none does. An element of a sequence belongs to the scope that supplied the
+// whole sequence.
 type ParameterProvenance struct {
 	Effective ParameterValue   `yaml:"effective"`
 	Local     ParameterValue   `yaml:"local"`
@@ -73,8 +76,8 @@ func (s *Source) LocalYAML(selector ucs.Selector) ([]byte, error) {
 //
 // Provenance returns the error of ctx when it has ended, ErrInvalidSelector or
 // an absent application for a selector outside this source, an error for a path
-// that does not parse, and an error when the path addresses a mapping instead
-// of a parameter.
+// that does not parse, and an error that wraps ErrInvalidSource when the path
+// addresses a mapping instead of a parameter.
 func (s *Source) Provenance(ctx context.Context, selector ucs.Selector, path string) (ParameterProvenance, error) {
 	var result ParameterProvenance
 	if err := ctx.Err(); err != nil {
@@ -91,21 +94,35 @@ func (s *Source) Provenance(ctx context.Context, selector ucs.Selector, path str
 	if err != nil {
 		return result, err
 	}
-	result.Effective = findParameter(effective, steps)
-	result.Local = findParameter(explicitOverrides(s.values, selector), steps)
-	parent, hasParent := parentSelector(selector)
-	if hasParent {
-		inherited, err := s.values.Resolve(parent)
+	if result.Effective, err = findParameter(effective, steps); err != nil {
+		return result, err
+	}
+	if result.Local, err = findParameter(explicitOverrides(s.values, selector), steps); err != nil {
+		return result, err
+	}
+	chain := append([]ucs.Selector{selector}, selector.Parents()...)
+	if len(chain) > 1 {
+		inherited, err := s.values.Resolve(chain[1])
 		if err != nil {
 			return result, err
 		}
-		result.Inherited = findParameter(inherited, steps)
-	} else {
-		result.Local = result.Effective
+		if result.Inherited, err = findParameter(inherited, steps); err != nil {
+			return result, err
+		}
 	}
 	if !result.Effective.Present {
 		return result, nil
 	}
+	if err := s.locate(&result, chain, steps, path); err != nil {
+		return ParameterProvenance{}, err
+	}
+	return result, nil
+}
+
+// locate fills the Source of a present parameter with the nearest scope in
+// chain, the selector first and its parents after it, whose explicit
+// overrides hold it, or with the schema default when none does.
+func (s *Source) locate(result *ParameterProvenance, chain []ucs.Selector, steps []propertypath.Step, path string) error {
 	// A sequence element belongs to the scope that supplied the full sequence.
 	parameter := steps
 	for i, step := range steps {
@@ -115,30 +132,29 @@ func (s *Source) Provenance(ctx context.Context, selector ucs.Selector, path str
 		}
 	}
 	if _, mapping := result.Effective.Value.(map[string]any); mapping && len(parameter) == len(steps) {
-		return ParameterProvenance{}, fmt.Errorf("path %q addresses a mapping; choose a parameter", path)
+		return fmt.Errorf("%w: %s: addresses a mapping; choose a parameter", ErrInvalidSource, path)
 	}
-	for current := selector; ; {
+	for _, current := range chain {
 		if _, present := propertypath.Lookup(explicitOverrides(s.values, current), parameter); present {
 			result.Source = origin(current)
-			break
+			return nil
 		}
-		next, ok := parentSelector(current)
-		if !ok {
-			result.Source = &ParameterOrigin{Scope: "default"}
-			break
-		}
-		current = next
 	}
-	return result, nil
+	result.Source = &ParameterOrigin{Scope: "default"}
+	return nil
 }
 
-func findParameter(values map[string]any, steps []propertypath.Step) ParameterValue {
+func findParameter(values map[string]any, steps []propertypath.Step) (ParameterValue, error) {
 	value, present := propertypath.Lookup(values, steps)
-	return ParameterValue{Present: present, Value: copyYAMLValue(value)}
+	copied, err := copyYAMLValue(value, 1)
+	if err != nil {
+		return ParameterValue{}, err
+	}
+	return ParameterValue{Present: present, Value: copied}, nil
 }
 
 func origin(selector ucs.Selector) *ParameterOrigin {
-	result := &ParameterOrigin{Scope: "default", DC: selector.DC, Zone: selector.Zone, Host: selector.Host}
+	result := &ParameterOrigin{Scope: "global", DC: selector.DC, Zone: selector.Zone, Host: selector.Host}
 	switch {
 	case selector.Host != "":
 		result.Scope = "server"
@@ -150,101 +166,120 @@ func origin(selector ucs.Selector) *ParameterOrigin {
 	return result
 }
 
-func parentSelector(selector ucs.Selector) (ucs.Selector, bool) {
-	switch {
-	case selector.Host != "":
-		selector.Host = ""
-	case selector.Zone != "":
-		selector.Zone = ""
-	case selector.DC != "":
-		selector.DC = ""
-	default:
-		return selector, false
-	}
-	return selector, true
-}
+// edit replaces the local overrides of a scope: with the fields of the
+// schema, the current overrides and their location in the document, it returns
+// the replacement with the location its values come from.
+type edit func(fields map[string]field, local map[string]any, at location) (updated map[string]any, from location, err error)
 
 // ReplaceLocal validates a complete YAML mapping and replaces the local overrides.
 func (s *Source) ReplaceLocal(selector ucs.Selector, data []byte, allows func(string) bool) ([]byte, error) {
-	values, err := DecodeDocument(data)
+	input, err := decode(data)
 	if err != nil {
 		return nil, err
 	}
-	return s.editLocal(selector, allows, func(_ map[string]field, _ map[string]any) (map[string]any, error) {
-		return values, nil
+	values, err := object(input.root, input.at())
+	if err != nil {
+		return nil, err
+	}
+	return s.editLocal(selector, allows, func(_ map[string]field, _ map[string]any, at location) (map[string]any, location, error) {
+		return values, location{path: at.path, lines: []map[string]int{rebase(input.lines, at.path)}}, nil
 	})
 }
 
 // EditParameter sets the exact local value, including null, or resets it to
 // inheritance. Sequence indices are read-only because arrays replace as a unit.
+//
+// The error wraps ErrInvalidSource for a value that does not fit the parameter
+// and for a path that names no parameter, addresses a sequence element or
+// addresses a mapping, and ErrPatchDenied when the change falls outside the
+// grants that allows describes.
 func (s *Source) EditParameter(selector ucs.Selector, path string, data []byte, reset bool, allows func(string) bool) ([]byte, error) {
 	steps, err := propertypath.Parse(path)
 	if err != nil {
 		return nil, err
 	}
-	return s.editLocal(selector, allows, func(fields map[string]field, local map[string]any) (map[string]any, error) {
-		keys := make([]string, 0, len(steps))
-		var parameter field
-		for _, step := range steps {
-			if step.Indexed {
-				return nil, fmt.Errorf("sequence elements cannot be updated independently")
-			}
-			var ok bool
-			parameter, ok = fields[step.Key]
-			if !ok {
-				return nil, fmt.Errorf("unknown parameter %q", path)
-			}
-			keys = append(keys, step.Key)
-			fields = parameter.children
-		}
-		if parameter.kind == "object" {
-			return nil, fmt.Errorf("path %q addresses a mapping; use local import", path)
+	return s.editLocal(selector, allows, func(fields map[string]field, local map[string]any, at location) (map[string]any, location, error) {
+		parameter, keys, err := parameterAt(fields, steps, path)
+		if err != nil {
+			return nil, at, err
 		}
 		if reset {
 			unsetPath(local, keys)
-			return local, nil
+			return local, at, nil
 		}
-		value, err := decodeDocument(data)
+		input, err := decode(data)
 		if err != nil {
-			return nil, err
+			return nil, at, err
 		}
-		if err := parameter.check(value, path); err != nil {
-			return nil, err
+		valueAt := location{path: path, lines: []map[string]int{rebase(input.lines, path)}}
+		if err := parameter.check(input.root, valueAt, 1); err != nil {
+			return nil, at, err
 		}
-		setPath(local, keys, value)
-		return local, nil
+		setPath(local, keys, input.root)
+		// The value's nodes sit at the parameter's path in the document.
+		from := location{path: at.path, lines: []map[string]int{rebase(input.lines, at.keys(keys).path), at.lines[0]}}
+		return local, from, nil
 	})
 }
 
-func (s *Source) editLocal(selector ucs.Selector, allows func(string) bool, edit func(map[string]field, map[string]any) (map[string]any, error)) ([]byte, error) {
+// parameterAt follows path through the schema and returns the parameter it
+// names with the keys that lead to it. Only whole parameters are editable:
+// neither a sequence element nor a mapping.
+func parameterAt(fields map[string]field, steps []propertypath.Step, path string) (field, []string, error) {
+	keys := make([]string, 0, len(steps))
+	var parameter field
+	for _, step := range steps {
+		if step.Indexed {
+			return field{}, nil, invalid(path, 0, nil, "sequence elements cannot be updated independently")
+		}
+		var ok bool
+		parameter, ok = fields[step.Key]
+		if !ok {
+			return field{}, nil, invalid(path, 0, nil, "unknown parameter")
+		}
+		keys = append(keys, step.Key)
+		fields = parameter.children
+	}
+	if parameter.kind == "object" {
+		return field{}, nil, invalid(path, 0, nil, "addresses a mapping; use local import")
+	}
+	return parameter, keys, nil
+}
+
+func (s *Source) editLocal(selector ucs.Selector, allows func(string) bool, apply edit) ([]byte, error) {
 	if err := s.validateSelector(selector); err != nil {
 		return nil, err
 	}
-	root, err := DecodeDocument(s.raw)
+	doc, err := decode(s.raw)
 	if err != nil {
 		return nil, err
 	}
-	fields, _, err := parseFields(root["schema"], "schema")
+	root, err := object(doc.root, doc.at())
+	if err != nil {
+		return nil, err
+	}
+	fields, _, err := parseFields(root["schema"], doc.at().key("schema"))
 	if err != nil {
 		return nil, err
 	}
 	path := overridePath(selector)
+	at := doc.at().keys(path)
 	local := mappingAt(root, path)
 	if local == nil {
 		local = make(map[string]any)
 	}
-	updated, err := edit(fields, local)
+	updated, from, err := apply(fields, local, at)
 	if err != nil {
 		return nil, err
 	}
-	if err := (field{kind: "object", children: fields}).check(updated, "local overrides"); err != nil {
+	if err := (field{kind: "object", children: fields}).check(updated, from, 1); err != nil {
 		return nil, err
 	}
 	classes := changedClasses(fields, explicitOverrides(s.values, selector), updated)
 	if len(classes) == 0 {
 		return nil, nil
 	}
-	for class := range classes {
+	for _, class := range slices.Sorted(maps.Keys(classes)) {
 		if allows == nil || !allows(class) {
 			return nil, ErrPatchDenied
 		}

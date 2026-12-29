@@ -14,14 +14,17 @@ import (
 // calls emit synchronously, and stops on its first error.
 type ScanCurrent func(ctx context.Context, emit func(ucs.Selector, ucs.Snapshot) error) error
 
-// WarmSet is a private startup generation, handed to the live cache on success.
+// WarmSet is one private startup generation, handed to the live cache on
+// success. The zero value is an empty generation.
 type WarmSet struct {
 	entries map[ucs.Selector]ucs.Snapshot
 	all     bool
 	used    int
 }
 
-// WarmServer stages the full scan privately. Limits cover entry count and YAML payload bytes.
+// WarmServer stages the full scan privately. Limits cover entry count and
+// YAML payload bytes. It returns the error of scan, of an invalid selector or
+// snapshot limit, or of ctx when ctx ends, with a nil set.
 func WarmServer(ctx context.Context, scan ScanCurrent, maxEntries, maxBytes int) (*WarmSet, error) {
 	if scan == nil || maxEntries < 1 || maxBytes < 1 {
 		return nil, errors.New("server warmup requires a scanner and positive cache limits")
@@ -36,16 +39,24 @@ func WarmServer(ctx context.Context, scan ScanCurrent, maxEntries, maxBytes int)
 	return set, nil
 }
 
-// Refresh replaces all staged views of affected applications. Discard the
-// private generation on error, just as for an interrupted initial scan.
-func (set *WarmSet) Refresh(ctx context.Context, apps map[string]bool, scan ScanCurrent, maxEntries, maxBytes int) error {
+// Refresh returns the generation that follows set: it keeps every staged view
+// of the applications that apps does not name and stages the applications it
+// names again through scan. set is left as it is, so a scan that fails or is
+// interrupted leaves the generation in use intact; Refresh then returns the
+// error with a nil set.
+func (set *WarmSet) Refresh(ctx context.Context, apps map[string]struct{}, scan ScanCurrent, maxEntries, maxBytes int) (*WarmSet, error) {
+	next := &WarmSet{entries: make(map[ucs.Selector]ucs.Snapshot, len(set.entries)), all: set.all}
 	for key, v := range set.entries {
-		if apps[key.Application] {
-			delete(set.entries, key)
-			set.used -= len(v.YAML)
+		if _, affected := apps[key.Application]; affected {
+			continue
 		}
+		next.entries[key] = v
+		next.used += len(v.YAML)
 	}
-	return set.refresh(ctx, scan, maxEntries, maxBytes)
+	if err := next.refresh(ctx, scan, maxEntries, maxBytes); err != nil {
+		return nil, err
+	}
+	return next, nil
 }
 
 func (set *WarmSet) refresh(ctx context.Context, scan ScanCurrent, maxEntries, maxBytes int) error {
@@ -92,25 +103,25 @@ func WarmSelector(ctx context.Context, reader ucs.Reader, s ucs.Selector) (*Warm
 	return &WarmSet{entries: map[ucs.Selector]ucs.Snapshot{s: v}, used: len(v.YAML)}, nil
 }
 
-// Lookup returns a caller-owned snapshot. Only a complete server generation
-// can establish that a missing override inherits from its parent.
+// Lookup returns a caller-owned snapshot of the view staged for s. Only a
+// complete server generation can establish that a scope without a view of its
+// own inherits the one of the scope above it: a host inherits its zone, a
+// zone its DC and a DC the application, through the parents of
+// ucs.Selector.Parents. A generation that WarmSelector staged knows nothing
+// but its selector, and every generation reports an absent view as false.
 func (set *WarmSet) Lookup(s ucs.Selector) (ucs.Snapshot, bool) {
 	if s.Validate() != nil {
 		return ucs.Snapshot{}, false
 	}
-	v, ok := set.entries[s]
-	if set.all && !ok && s.Host != "" {
-		s.Host = ""
-		v, ok = set.entries[s]
+	if v, ok := set.entries[s]; ok || !set.all {
+		v.YAML = bytes.Clone(v.YAML)
+		return v, ok
 	}
-	if set.all && !ok && s.Zone != "" {
-		s.Zone = ""
-		v, ok = set.entries[s]
+	for _, parent := range s.Parents() {
+		if v, ok := set.entries[parent]; ok {
+			v.YAML = bytes.Clone(v.YAML)
+			return v, true
+		}
 	}
-	if set.all && !ok && s.DC != "" {
-		s.DC = ""
-		v, ok = set.entries[s]
-	}
-	v.YAML = bytes.Clone(v.YAML)
-	return v, ok
+	return ucs.Snapshot{}, false
 }

@@ -76,13 +76,14 @@ func Parse(path string) ([]Step, error) {
 // Lookup follows steps from value, a document decoded into YAML's native Go
 // types (map[string]any mappings and []any sequences), and returns the value
 // reached and whether it exists. It returns false as soon as a key is missing,
-// a value is not the kind the step descends into, or an index is out of range.
-// A value that is present but null is returned as nil and true.
+// a value is not the kind the step descends into, or an index is out of range,
+// a negative one included, whatever built the steps. A value that is present
+// but null is returned as nil and true.
 func Lookup(value any, steps []Step) (any, bool) {
 	for _, step := range steps {
 		if step.Indexed {
 			items, ok := value.([]any)
-			if !ok || step.Index >= len(items) {
+			if !ok || step.Index < 0 || step.Index >= len(items) {
 				return nil, false
 			}
 			value = items[step.Index]

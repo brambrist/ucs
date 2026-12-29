@@ -8,6 +8,7 @@ import (
 )
 
 func TestCommandLogOutput(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	logger := New(&out, "agent", slog.LevelWarn)
 	logger.Info("sync complete")
@@ -24,4 +25,11 @@ func TestCommandLogOutput(t *testing.T) {
 	if event.Component != "agent" || event.Level != "WARN" || event.Msg != "subscription interrupted" || event.Zone != "dc1" {
 		t.Errorf("unexpected event: %+v", event)
 	}
+}
+
+func TestNilOutputDiscards(t *testing.T) {
+	t.Parallel()
+	logger := New(nil, "ucsd", slog.LevelDebug)
+	logger.Debug("discarded", "key", "value")
+	logger.With("zone", "dc1").Info("also discarded")
 }
