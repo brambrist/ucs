@@ -1,12 +1,4 @@
 # Dependabot opens one pull request per dependency update, on a weekly schedule.
-#
-# Pending: the documentation stage adds its tooling under tools/docs with an
-# npm entry of its own:
-#
-#   - package-ecosystem: npm
-#     directory: /tools/docs
-#     schedule:
-#       interval: weekly
 version: 2
 updates:
   # Modules in go.mod: runtime dependencies and the go tool dependencies.
@@ -24,5 +16,19 @@ updates:
   # Base images of build/Dockerfile.
   - package-ecosystem: docker
     directory: /build
+    schedule:
+      interval: weekly
+
+  # Node packages of the documentation toolchain (tools/docs/package.json and
+  # its lockfile): markdownlint-cli2, prettier and spectral.
+  - package-ecosystem: npm
+    directory: /tools/docs
+    schedule:
+      interval: weekly
+
+  # Python packages of the documentation toolchain (tools/docs/requirements.txt).
+  # Updates are resolved against the Python named in tools/docs/.python-version.
+  - package-ecosystem: pip
+    directory: /tools/docs
     schedule:
       interval: weekly

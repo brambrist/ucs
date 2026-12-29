@@ -1,4 +1,5 @@
-# CI for UCS. The jobs are independent and run in parallel:
+# CI for UCS. The jobs are independent and run in parallel; docs alone waits
+# for docs-changes:
 #
 #   lint         make lint, make verify
 #   test         go vet, race tests with coverage; Go 1.26.x and stable on
@@ -9,6 +10,12 @@
 #   build        make build, then both --version lines
 #   image        docker build of build/Dockerfile (never pushed), then both
 #                --version lines inside the container
+#   docs-changes  whether the push or pull request touches a documentation
+#                input (a job has no native path filter)
+#   docs         make docs-install, then make docs-check (markdownlint, prettier,
+#                vale, lychee, spectral, mkdocs build --strict) on the two
+#                ends of the supported Python and Node range; skipped unless
+#                docs-changes found an input that changed
 #
 # Steps that need the Makefile targets call `make`, so CI runs the same
 # commands as `make check` and `make test-integration` do locally. The plain
@@ -238,3 +245,102 @@ jobs:
           }
           check_version ucs:ci
           check_version --entrypoint ucsctl ucs:ci
+
+  docs-changes:
+    name: Docs inputs changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs: ${{ steps.changes.outputs.docs }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The whole history, to diff a push against what it replaced.
+          fetch-depth: 0
+          persist-credentials: false
+      # GitHub Actions has no path filter for a single job, only for a whole
+      # workflow, and a workflow skipped by its path filter leaves a required
+      # check pending forever. So the filter is written out here: the docs job
+      # runs when the push or pull request touches one of its inputs. The list
+      # is explicit on purpose. The help text of the binaries is rendered into
+      # reference/cli, so the Go packages that define the commands and the
+      # flags are documentation inputs too. Anything doubtful (a new branch, a
+      # force push, a manual run) runs the docs job rather than skipping it.
+      - id: changes
+        env:
+          before: ${{ github.event.before }}
+          base_ref: ${{ github.base_ref }}
+        run: |
+          docs_inputs='^(docs/|api/|tools/docs/|scripts/|cmd/|internal/(cli|server|buildinfo)/|\.github/workflows/ci\.yml$|mkdocs\.yml$|Makefile$|lychee\.toml$|\.markdownlint|\.prettier|\.vale\.ini$|\.spectral\.yaml$|\.editorconfig$)|\.md$|\.ya?ml$'
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) base="origin/$base_ref" ;;
+            push) base="$before" ;;
+            *) base="" ;;
+          esac
+          if [ -z "$base" ] || ! git rev-parse --verify --quiet "$base^{commit}" >/dev/null; then
+            echo "no predecessor to diff against: the docs job runs"
+            echo "docs=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git diff --name-only "$base" HEAD | grep -E -q -e "$docs_inputs"; then
+            echo "docs=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "docs=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  docs:
+    name: Docs (Python ${{ matrix.python }}, Node ${{ matrix.node }})
+    # Skipped jobs report success, so this stays usable as a required check.
+    if: needs.docs-changes.outputs.docs == 'true'
+    needs: docs-changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      # Run every cell even when one fails, so one toolchain does not hide another.
+      fail-fast: false
+      matrix:
+        include:
+          # The floor of tools/docs/.python-version and of engines.node in
+          # tools/docs/package.json, then the newest Python with the Node the
+          # site is built with on the development machines.
+          - python: "3.10"
+            node: "22"
+          - python: "3.15"
+            node: "26"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      # Vale and lychee are not on the runner image. The versions are the ones
+      # make docs-check runs with on the development machines, pinned by the
+      # sha256 of each release archive.
+      - name: Install Vale and lychee
+        run: |
+          vale_version=3.33.2
+          lychee_version=0.25.0
+          curl -sSfL --retry 3 -o vale.tar.gz \
+            "https://github.com/vale-cli/vale/releases/download/v${vale_version}/vale_${vale_version}_Linux_64-bit.tar.gz"
+          curl -sSfL --retry 3 -o lychee.tar.gz \
+            "https://github.com/lycheeverse/lychee/releases/download/lychee-v${lychee_version}/lychee-x86_64-unknown-linux-gnu.tar.gz"
+          echo "ef04b950da574cc8eda6bc51293e49efae84026a6a8df7928a7f8ca0333af706  vale.tar.gz" | sha256sum -c -
+          echo "740b9737c542a8fb3f78e1c56542b72963b510c7183c2af15730d6f050d6481f  lychee.tar.gz" | sha256sum -c -
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf vale.tar.gz -C "$HOME/.local/bin" vale
+          tar -xzf lychee.tar.gz -C "$HOME/.local/bin" --strip-components=1 \
+            lychee-x86_64-unknown-linux-gnu/lychee
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/vale" --version
+          "$HOME/.local/bin/lychee" --version
+      # make docs-install: .venv from tools/docs/requirements.txt, npm ci in
+      # tools/docs, the Vale style pack. make docs-check: docs-lint,
+      # docs-link-check, docs-api-lint and docs-build, the same gate as locally.
+      - name: Install the documentation toolchain
+        run: make docs-install
+      - name: Documentation gate
+        run: make docs-check
