@@ -311,6 +311,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # The exact toolchain go.mod declares: make docs-check runs the CLI
+      # reference generator (scripts/genclidoc, Go) to prove that the committed
+      # pages match it, so the docs job needs Go as well as Python and Node.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
@@ -339,7 +345,9 @@ jobs:
           "$HOME/.local/bin/lychee" --version
       # make docs-install: .venv from tools/docs/requirements.txt, npm ci in
       # tools/docs, the Vale style pack. make docs-check: docs-lint,
-      # docs-link-check, docs-api-lint and docs-build, the same gate as locally.
+      # docs-link-check, docs-api-lint, docs-cli-check (the CLI reference
+      # pages regenerated into a temporary directory and compared) and
+      # docs-build, the same gate as locally.
       - name: Install the documentation toolchain
         run: make docs-install
       - name: Documentation gate

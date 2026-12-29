@@ -17,6 +17,12 @@ rules:
   # The contract names at least the loopback listener so examples resolve.
   oas3-api-servers: error
   operation-success-response: error
+  # Examples must validate against the schema they sit next to, and a route
+  # removed from the contract must take its components with it: the route
+  # tables of the server are the whole surface (see the test
+  # TestOpenAPIContractMatchesRoutes in internal/server/routes_test.go).
+  oas3-valid-schema-example: error
+  oas3-unused-component: error
   ucs-operation-id-lower-camel-case:
     description: Operation ids are lowerCamelCase, like the handler names in internal/server.
     message: "Operation id must be lowerCamelCase, got '{{value}}'."

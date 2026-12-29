@@ -24,14 +24,40 @@ type localHandler func(http.ResponseWriter, *http.Request, localView)
 // registerLocal registers the local-configuration and provenance routes. The
 // exports are limited to a full-source operator, because they include schema
 // defaults; the edits are also open to a scoped operator, under its grants.
-func (s *sourceRoutes) registerLocal(mux *http.ServeMux) {
+// Every route takes the dc, zone and host query parameters of a scope, and
+// the parameter routes also exactly one path.
+func (s *sourceRoutes) registerLocal(mux *routeMux) {
 	const item = applicationBase + "/{app}"
-	mux.HandleFunc("GET "+item+"/local", s.handleRead(false, s.scoped(false, s.exportLocal)))
-	mux.HandleFunc("GET "+item+"/effective", s.handleRead(false, s.scoped(false, s.exportEffective)))
-	mux.HandleFunc("GET "+item+"/parameter", s.handleRead(false, s.scoped(true, s.exportParameter)))
-	mux.HandleFunc("PUT "+item+"/local", s.handleWrite(true, s.scoped(false, s.replaceLocal)))
-	mux.HandleFunc("PUT "+item+"/parameter", s.handleWrite(true, s.scoped(true, s.editParameter)))
-	mux.HandleFunc("DELETE "+item+"/parameter", s.handleWrite(true, s.scoped(true, s.editParameter)))
+	mux.HandleFunc(Route{
+		Method: http.MethodGet, Pattern: item + "/local", Credential: CredentialAdmin,
+		Description: "Serve the explicit overrides at the requested scope.",
+	},
+		s.handleRead(false, s.scoped(false, s.exportLocal)))
+	mux.HandleFunc(Route{
+		Method: http.MethodGet, Pattern: item + "/effective", Credential: CredentialAdmin,
+		Description: "Serve the configuration resolved at the requested scope.",
+	},
+		s.handleRead(false, s.scoped(false, s.exportEffective)))
+	mux.HandleFunc(Route{
+		Method: http.MethodGet, Pattern: item + "/parameter", Credential: CredentialAdmin,
+		Description: "Serve the provenance of the parameter named by the path query parameter.",
+	},
+		s.handleRead(false, s.scoped(true, s.exportParameter)))
+	mux.HandleFunc(Route{
+		Method: http.MethodPut, Pattern: item + "/local", Credential: CredentialAdmin, Scoped: true,
+		Description: "Replace the explicit overrides at the requested scope with the request body.",
+	},
+		s.handleWrite(true, s.scoped(false, s.replaceLocal)))
+	mux.HandleFunc(Route{
+		Method: http.MethodPut, Pattern: item + "/parameter", Credential: CredentialAdmin, Scoped: true,
+		Description: "Set the parameter named by the path query parameter to the request body.",
+	},
+		s.handleWrite(true, s.scoped(true, s.editParameter)))
+	mux.HandleFunc(Route{
+		Method: http.MethodDelete, Pattern: item + "/parameter", Credential: CredentialAdmin, Scoped: true,
+		Description: "Reset the parameter named by the path query parameter to inheritance.",
+	},
+		s.handleWrite(true, s.scoped(true, s.editParameter)))
 }
 
 // scoped parses the locality query of a local route, and for a write its

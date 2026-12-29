@@ -51,19 +51,37 @@ func readSelectorGrants(path string) (map[ucs.Selector]struct{}, error) {
 // only the selectors it holds. An empty token authenticates nobody and serves
 // numeric loopback hosts only.
 func readHandlerWithScopes(reader ucs.Reader, scopes map[ucs.Selector]struct{}, token string) http.Handler {
-	route := &configRoute{
+	return newReadMux(&configRoute{
 		reader: reader, scopes: scopes, expected: sha256.Sum256([]byte("Bearer " + token)), open: token == "",
-	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
-		if source, ok := reader.(readiness); ok && !source.Ready() {
-			http.Error(w, "reader unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.HandleFunc("GET /v1/config/{application}", route.serve)
+}
+
+// newReadMux returns the mux of the read server: the health probes and the
+// configuration read, served by route. Every listener built from this package
+// serves exactly this table.
+func newReadMux(route *configRoute) *routeMux {
+	mux := &routeMux{mux: http.NewServeMux()}
+	mux.HandleFunc(Route{
+		Method: http.MethodGet, Pattern: "/livez", Credential: CredentialNone,
+		Description: "Report that the process is alive.",
+	},
+		func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	mux.HandleFunc(Route{
+		Method: http.MethodGet, Pattern: "/readyz", Credential: CredentialNone,
+		Description: "Report whether the reader is warmed and following storage.",
+	},
+		func(w http.ResponseWriter, _ *http.Request) {
+			if source, ok := route.reader.(readiness); ok && !source.Ready() {
+				http.Error(w, "reader unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
+	mux.HandleFunc(Route{
+		Method: http.MethodGet, Pattern: "/v1/config/{application}", Credential: CredentialRead,
+		Description: "Serve the configuration resolved for the application and the dc, zone and host query parameters.",
+	},
+		route.serve)
 	return mux
 }
 

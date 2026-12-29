@@ -90,6 +90,15 @@ LYCHEE_FILES    := 'docs/**/*.md' $(wildcard *.md) 'cmd/**/*.md' test/README.md 
 # The prose Vale checks; .vale.ini limits the lint to the files in its scope.
 VALE_ROOTS      := docs $(wildcard *.md)
 
+# The CLI reference pages, generated from the help text of the real commands
+# (scripts/genclidoc; `go generate ./internal/cli ./internal/server` runs the
+# same generator). The gate configuration excludes them from the Markdown
+# linters, so docs-cli-check proves two things itself: a fresh
+# generation into a temporary directory matches the committed pages byte for
+# byte, and the pages are prettier-clean.
+GENCLIDOC       := $(GO) run ./scripts/genclidoc
+CLI_DOCS        := docs/reference/cli/ucsd.md docs/reference/cli/ucsctl.md
+
 # ------------------------------------------------------------------- targets ---
 .PHONY: help
 help: ## Show this help
@@ -255,6 +264,24 @@ docs-link-check: docs-tools ## Check local links and fragments of the docs Markd
 docs-api-lint: docs-tools ## Lint api/openapi.yaml with spectral (.spectral.yaml)
 	@$(SPECTRAL) lint api/openapi.yaml --ruleset .spectral.yaml
 
+.PHONY: docs-generate
+docs-generate: ## Regenerate the CLI reference pages from the help text of the commands
+	@$(GENCLIDOC)
+
+.PHONY: docs-cli-check
+docs-cli-check: docs-tools ## Fail unless the CLI reference pages match a fresh generation and are prettier-clean (no files modified)
+	@tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT; \
+	$(GENCLIDOC) -out "$$tmp" || exit $$?; \
+	for page in $(CLI_DOCS); do \
+		generated="$$tmp/$$(basename "$$page")"; \
+		if ! cmp -s "$$page" "$$generated"; then \
+			echo "$$page is out of date: run make docs-generate and commit the result" >&2; \
+			diff -u "$$page" "$$generated" >&2; exit 1; \
+		fi; \
+	done
+	@$(PRETTIER) --check --ignore-path /dev/null $(CLI_DOCS)
+	@echo "==> CLI reference pages match the generator and are prettier-clean"
+
 .PHONY: docs-build
 docs-build: docs-tools ## Build the site into site/ (mkdocs build --strict: every warning fails)
 	@$(MKDOCS_ENV) $(MKDOCS) build --strict --clean
@@ -264,7 +291,7 @@ docs-serve: docs-tools ## Preview the site with live reload on http://127.0.0.1:
 	@$(MKDOCS_ENV) $(MKDOCS) serve
 
 .PHONY: docs-check
-docs-check: docs-lint docs-link-check docs-api-lint docs-build ## Full docs gate: docs-lint + docs-link-check + docs-api-lint + docs-build
+docs-check: docs-lint docs-link-check docs-api-lint docs-cli-check docs-build ## Full docs gate: docs-lint + docs-link-check + docs-api-lint + docs-cli-check + docs-build
 
 .PHONY: clean
 clean: ## Remove build artefacts

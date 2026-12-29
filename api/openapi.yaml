@@ -2,9 +2,11 @@
 # of the REST reference in the documentation (docs/reference/rest-api.md renders
 # it) and is linted by `make docs-api-lint` (spectral, .spectral.yaml).
 #
-# Status: stub. It only declares the readiness probe so the tooling has a valid
-# document to build and lint; the full administrative and runtime API is
-# written from internal/server (see specs/001-unified-config/interfaces.md).
+# The contract is written from the route tables of the server, admin.Routes
+# (internal/admin/routes.go) and server.Routes (internal/server/routes.go), and
+# the test TestOpenAPIContractMatchesRoutes (internal/server/routes_test.go)
+# fails while the two disagree: document a route in the same change that
+# registers it, and run `make docs-api-lint` after the edit.
 openapi: 3.1.0
 
 info:
@@ -14,42 +16,1460 @@ info:
     `ucsd` serves resolved configuration to workloads and an authenticated
     administrative API to operators. Unless a server is documented here, it is
     not part of the contract.
+
+
+    Every route is served by `http.ServeMux`. A request for an unregistered
+    path answers 404, and a request with an unregistered method on a registered
+    path answers 405 with an `Allow` header that names the registered methods;
+    neither is listed per operation. A `GET` route also answers `HEAD`, with
+    the headers of the `GET` and no body.
+
+
+    An error body is plain text: `text/plain; charset=utf-8`, one line that
+    the descriptions quote, ended by a newline. A successful read is YAML,
+    JSON or a tar archive, as its content type says.
+
+
+    The administrative routes exist only while their credential is configured
+    on the server: the source routes need `UCS_ADMIN_TOKEN`, backup needs
+    `UCS_BACKUP_TOKEN` and restore needs `UCS_RESTORE_TOKEN`. Without the
+    credential the route is absent and answers 404. Every administrative
+    answer carries `Cache-Control: private, no-store`.
   version: 0.1.0
   contact:
     name: UCS maintainers
     url: https://github.com/brambrist/ucs
+
 servers:
   - url: http://127.0.0.1:8080
-    description: Default loopback listener of `ucsd server`
+    description: Default loopback listener of `ucsd server` and `ucsd agent`
 
 tags:
   - name: health
     description: Process probes that need no credentials.
+  - name: read
+    description: The configuration read of a workload.
+  - name: source
+    description: >-
+      The source of the application the source operator is configured for:
+      create, read, replace, patch and delete. Every route answers 403 for any
+      other application name in the path.
+  - name: history
+    description: >-
+      The retained revisions of the application: the list, one revision, and
+      rollback.
+  - name: local
+    description: >-
+      Explicit overrides, effective configuration and parameter provenance at
+      one scope, and the edits of a scoped operator.
+  - name: archive
+    description: Backup and restore of the whole namespace.
 
 paths:
+  /livez:
+    get:
+      tags: [health]
+      operationId: getLiveness
+      summary: Report that the process is alive
+      description: The probe needs no credentials and answers 204 as long as the process serves requests.
+      security: []
+      responses:
+        "204":
+          $ref: "#/components/responses/NoBody"
+
   /readyz:
     get:
       tags: [health]
       operationId: getReadiness
       summary: Report whether the server may receive traffic
       description: >-
-        Readiness tracks warmup and subscription availability: the server is
-        ready once it warmed every live configuration and its change stream is
-        subscribed. The probe needs no credentials.
+        Readiness tracks the reader: the server is ready once it warmed its
+        cache and while its change stream is subscribed. The probe needs no
+        credentials.
       security: []
       responses:
-        "200":
-          description: The server warmed its cache and follows changes.
-          content:
-            text/plain:
-              schema:
-                type: string
-                const: ready
-                examples: [ready]
+        "204":
+          description: The reader is warmed and follows storage.
         "503":
-          description: The server is still warming up or lost its subscription.
+          description: The reader is still warming up or lost its subscription.
           content:
             text/plain:
               schema:
-                type: string
-                examples: [warming up]
+                $ref: "#/components/schemas/PlainText"
+              examples:
+                default:
+                  value: "reader unavailable"
+
+  /v1/config/{application}:
+    get:
+      tags: [read]
+      operationId: getConfig
+      summary: Serve the resolved configuration of one scope
+      description: >-
+        The `dc`, `zone` and `host` query parameters select the scope, each at
+        most once; an empty value counts as omitted, and a `host` requires its
+        `zone`. A repeated, unknown or incomplete selector is refused with
+        400. The server resolves the current revision for the scope and
+        answers the effective values only: defaults and overrides merged, with
+        no schema and no descriptions.
+
+
+        The response carries the `ETag` and `X-UCS-Revision` of the revision.
+        Send the `ETag` back in `If-None-Match` to poll: an unchanged
+        representation answers 304. `If-Match` and `Range` are honored as RFC
+        9110 defines them. `X-UCS-Timeout-Ms` forwards the remaining budget of
+        a client that owns its retries, in milliseconds: the read then makes
+        exactly one attempt under that deadline.
+
+
+        The token is `UCS_READ_ALL_TOKEN`, for every selector, or
+        `UCS_READ_TOKEN`, for the granted selectors only; any other selector
+        answers 403. A listener without a token, as the loopback agent, serves
+        every selector to a numeric loopback `Host` only and answers 403 to any
+        other host.
+      security:
+        - readAll: []
+        - readScoped: []
+        - {}
+      parameters:
+        - $ref: "#/components/parameters/Application"
+        - $ref: "#/components/parameters/DC"
+        - $ref: "#/components/parameters/Zone"
+        - $ref: "#/components/parameters/Host"
+        - $ref: "#/components/parameters/TimeoutMs"
+        - $ref: "#/components/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: The resolved configuration of the current revision.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+            X-UCS-Revision:
+              $ref: "#/components/headers/Revision"
+          content:
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/Source"
+              examples:
+                host worker-01:
+                  summary: The configuration resolved for `zone=dc1&host=worker-01`
+                  value: |-
+                    http:
+                      timeoutMs: 500
+                      retries: 3
+                    features:
+                      coupons: true
+        "206":
+          description: The bytes of the configuration that `Range` selected.
+          content:
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/Source"
+        "304":
+          $ref: "#/components/responses/NotModified"
+        "400":
+          $ref: "#/components/responses/BadSelector"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ConfigMissing"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "416":
+          $ref: "#/components/responses/RangeNotSatisfiable"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /admin/v1/applications:
+    post:
+      tags: [source]
+      operationId: createApplication
+      summary: Create the application with the first revision of its source
+      description: >-
+        The body is the complete source, up to 16 MiB, and must declare the
+        application the operator is configured for. `If-None-Match: *` is
+        required: the create fails with 412 when the application already has a
+        live head. The answer names the new revision, `"r1"` after a create
+        that follows no deletion.
+      security:
+        - admin: []
+      parameters:
+        - $ref: "#/components/parameters/IfNoneMatchCreate"
+      requestBody:
+        $ref: "#/components/requestBodies/Source"
+      responses:
+        "201":
+          $ref: "#/components/responses/Created"
+        "400":
+          $ref: "#/components/responses/BadBody"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/ScopeDeleted"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "413":
+          $ref: "#/components/responses/SourceTooLarge"
+        "422":
+          $ref: "#/components/responses/InvalidSource"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /admin/v1/applications/{app}:
+    parameters:
+      - $ref: "#/components/parameters/App"
+    get:
+      tags: [source]
+      operationId: getApplication
+      summary: Serve the current source
+      description: The complete source of the current revision, including the schema and the descriptions, with the `ETag` of its revision.
+      security:
+        - admin: []
+      responses:
+        "200":
+          $ref: "#/components/responses/Source"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/SourceMissing"
+        "409":
+          $ref: "#/components/responses/ScopeDeleted"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    head:
+      tags: [source]
+      operationId: headApplication
+      summary: Serve the revision of the current source, without the body
+      description: >-
+        The headers of the `GET`, without the body. It is how an operator
+        narrowed to override grants learns the `ETag` that a `PATCH` or a local
+        edit needs in `If-Match`.
+      security:
+        - admin: []
+      responses:
+        "200":
+          description: The current revision exists; the `ETag` names it.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/SourceMissing"
+        "409":
+          $ref: "#/components/responses/ScopeDeleted"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    put:
+      tags: [source]
+      operationId: replaceApplication
+      summary: Publish the request body as the next revision
+      description: The body is the complete source, up to 16 MiB, declaring the configured application. `If-Match` names the revision the client saw, as exactly one revision `ETag`.
+      security:
+        - admin: []
+      parameters:
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        $ref: "#/components/requestBodies/Source"
+      responses:
+        "204":
+          $ref: "#/components/responses/Published"
+        "400":
+          $ref: "#/components/responses/BadBody"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/ScopeDeleted"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "413":
+          $ref: "#/components/responses/SourceTooLarge"
+        "422":
+          $ref: "#/components/responses/InvalidSource"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    patch:
+      tags: [source]
+      operationId: patchApplication
+      summary: Merge an override patch into the source and publish it
+      description: >-
+        The body is an override patch, a YAML mapping that names scopes the way
+        the source does (`global`, `zones`, `hosts`, `dcs`), up to 16 MiB. It
+        is merged into the overrides of the current revision: a mapping merges
+        recursively, a scalar replaces, and a null deletes the node. The
+        schema, and the rest of the document, stay as they are. A patch that
+        changes no explicit override answers 204 with the `ETag` of the current
+        revision and publishes nothing.
+
+
+        An operator narrowed to override grants may call this route; a change
+        to a class of options, at a scope, that no grant covers exactly is
+        refused with 403.
+      security:
+        - admin: []
+      parameters:
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/yaml:
+            schema:
+              $ref: "#/components/schemas/Patch"
+            examples:
+              application-wide override:
+                value: |-
+                  global:
+                    features: {coupons: false}
+      responses:
+        "204":
+          $ref: "#/components/responses/Published"
+        "400":
+          $ref: "#/components/responses/BadBody"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/ScopeDeleted"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "413":
+          $ref: "#/components/responses/SourceTooLarge"
+        "422":
+          $ref: "#/components/responses/InvalidPatch"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    delete:
+      tags: [source]
+      operationId: deleteApplication
+      summary: Publish a tombstone that deletes the application
+      description: >-
+        The application has no live head afterwards: reads answer 404 until a
+        create publishes a new first revision. The tombstone stays in the
+        history and keeps its number; a rollback cannot target it.
+      security:
+        - admin: []
+      parameters:
+        - $ref: "#/components/parameters/IfMatch"
+      responses:
+        "204":
+          $ref: "#/components/responses/Published"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/ScopeDeleted"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /admin/v1/applications/{app}/rollback/{revision}:
+    parameters:
+      - $ref: "#/components/parameters/App"
+      - $ref: "#/components/parameters/Revision"
+    post:
+      tags: [history]
+      operationId: rollbackApplication
+      summary: Publish a retained revision as the new head
+      description: >-
+        The revision must be retained and live: a pruned revision answers 404
+        and a tombstone 422. The copy is a new revision with the operation
+        `rollback`; the original stays in the history.
+      security:
+        - admin: []
+      parameters:
+        - $ref: "#/components/parameters/IfMatch"
+      responses:
+        "204":
+          $ref: "#/components/responses/Published"
+        "400":
+          $ref: "#/components/responses/BadRevision"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/TargetMissing"
+        "409":
+          $ref: "#/components/responses/ScopeDeleted"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "422":
+          $ref: "#/components/responses/Tombstone"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /admin/v1/applications/{app}/versions:
+    parameters:
+      - $ref: "#/components/parameters/App"
+    get:
+      tags: [history]
+      operationId: listVersions
+      summary: List the retained history, newest first
+      description: The newest revisions of the application, as many as the server's `--retention` flag keeps (20 by default), tombstones included, as JSON.
+      security:
+        - admin: []
+      responses:
+        "200":
+          $ref: "#/components/responses/Versions"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/SourceMissing"
+        "409":
+          $ref: "#/components/responses/ScopeDeleted"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /admin/v1/applications/{app}/versions/{revision}:
+    parameters:
+      - $ref: "#/components/parameters/App"
+      - $ref: "#/components/parameters/Revision"
+    get:
+      tags: [history]
+      operationId: getVersion
+      summary: Serve one retained revision
+      description: The source of the revision as YAML, or its metadata as JSON when the revision is a tombstone. The `ETag` names the revision served.
+      security:
+        - admin: []
+      responses:
+        "200":
+          description: The source of the revision, or its metadata when it is a tombstone.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/Source"
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Version"
+              examples:
+                tombstone:
+                  summary: The metadata of revision 4, a tombstone
+                  value:
+                    revision: 4
+                    deleted: true
+                    actor: operator
+                    operation: delete
+                    createdAt: "2026-12-29T10:16:30Z"
+        "400":
+          $ref: "#/components/responses/BadRevision"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/SourceMissing"
+        "409":
+          $ref: "#/components/responses/ScopeDeleted"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /admin/v1/applications/{app}/local:
+    parameters:
+      - $ref: "#/components/parameters/App"
+    get:
+      tags: [local]
+      operationId: exportLocal
+      summary: Serve the explicit overrides at one scope
+      description: >-
+        The `dc`, `zone` and `host` query parameters select the scope, each at
+        most once; an empty value counts as omitted, and a `host` requires its
+        `zone`. The answer holds only what the source overrides at that scope,
+        without what it inherits and without defaults. The `ETag` names the
+        revision the answer came from.
+      security:
+        - admin: []
+      parameters:
+        - $ref: "#/components/parameters/DC"
+        - $ref: "#/components/parameters/Zone"
+        - $ref: "#/components/parameters/Host"
+      responses:
+        "200":
+          $ref: "#/components/responses/YAML"
+        "400":
+          $ref: "#/components/responses/BadScope"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/SourceMissing"
+        "409":
+          $ref: "#/components/responses/ScopeDeleted"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    put:
+      tags: [local]
+      operationId: replaceLocal
+      summary: Replace the explicit overrides at one scope
+      description: >-
+        The body is a YAML mapping of the parameters overridden at the scope,
+        up to 16 MiB; it replaces every explicit override there. Every field
+        must be a parameter the schema declares, and a value must fit its type.
+        A body that changes nothing answers 204 with the `ETag` of the current
+        revision and publishes nothing.
+
+
+        An operator narrowed to override grants may call this route; a change
+        to a class of options that no grant covers exactly, at that scope, is
+        refused with 403.
+      security:
+        - admin: []
+      parameters:
+        - $ref: "#/components/parameters/DC"
+        - $ref: "#/components/parameters/Zone"
+        - $ref: "#/components/parameters/Host"
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/yaml:
+            schema:
+              $ref: "#/components/schemas/Overrides"
+            examples:
+              zone dc1:
+                value: |-
+                  http: {timeoutMs: 700}
+      responses:
+        "204":
+          $ref: "#/components/responses/Published"
+        "400":
+          $ref: "#/components/responses/BadScope"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/ScopeDeleted"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "413":
+          $ref: "#/components/responses/SourceTooLarge"
+        "422":
+          $ref: "#/components/responses/InvalidEdit"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /admin/v1/applications/{app}/effective:
+    parameters:
+      - $ref: "#/components/parameters/App"
+    get:
+      tags: [local]
+      operationId: exportEffective
+      summary: Serve the configuration resolved at one scope
+      description: >-
+        The `dc`, `zone` and `host` query parameters select the scope, each at
+        most once; an empty value counts as omitted, and a `host` requires its
+        `zone`. The answer is what the read route serves that scope, resolved
+        from the source of the current revision, whose `ETag` it carries.
+      security:
+        - admin: []
+      parameters:
+        - $ref: "#/components/parameters/DC"
+        - $ref: "#/components/parameters/Zone"
+        - $ref: "#/components/parameters/Host"
+      responses:
+        "200":
+          $ref: "#/components/responses/YAML"
+        "400":
+          $ref: "#/components/responses/BadScope"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/SourceMissing"
+        "409":
+          $ref: "#/components/responses/ScopeDeleted"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /admin/v1/applications/{app}/parameter:
+    parameters:
+      - $ref: "#/components/parameters/App"
+    get:
+      tags: [local]
+      operationId: exportParameter
+      summary: Serve the provenance of one parameter at one scope
+      description: >-
+        The `path` query parameter names the parameter, and `dc`, `zone` and
+        `host` the scope, with the rules of the other local routes. The answer
+        is a YAML mapping with `effective`, `local` and `inherited`, each
+        `{present, value}`, and `source`, the nearest scope that overrides the
+        parameter: `{scope, dc, zone, host}`, where `scope` is `server`, `zone`,
+        `dc`, `global` or `default`. An absent parameter has `present: false`;
+        a parameter set to null has `present: true` and `value: null`.
+      security:
+        - admin: []
+      parameters:
+        - $ref: "#/components/parameters/DC"
+        - $ref: "#/components/parameters/Zone"
+        - $ref: "#/components/parameters/Host"
+        - $ref: "#/components/parameters/Path"
+      responses:
+        "200":
+          description: The provenance of the parameter.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+          content:
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/Provenance"
+              examples:
+                retries at a host:
+                  summary: The provenance of `http.retries` at `zone=dc1&host=worker-01`
+                  value: |-
+                    effective: {present: true, value: 3}
+                    local: {present: false, value: null}
+                    inherited: {present: true, value: 3}
+                    source: {scope: zone, dc: "", zone: dc1, host: ""}
+        "400":
+          $ref: "#/components/responses/BadPath"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/SourceMissing"
+        "409":
+          $ref: "#/components/responses/ScopeDeleted"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    put:
+      tags: [local]
+      operationId: setParameter
+      summary: Set one parameter at one scope
+      description: >-
+        The `path` query parameter names the parameter and the body, one YAML
+        value up to 16 MiB, is the local value to set, null included. A
+        sequence is replaced as a unit: an element cannot be set on its own.
+        The value must fit the type the schema declares. An edit that changes
+        nothing answers 204 with the `ETag` of the current revision.
+
+
+        An operator narrowed to override grants may call this route; an edit
+        to a class of options that no grant covers exactly, at that scope, is
+        refused with 403.
+      security:
+        - admin: []
+      parameters:
+        - $ref: "#/components/parameters/DC"
+        - $ref: "#/components/parameters/Zone"
+        - $ref: "#/components/parameters/Host"
+        - $ref: "#/components/parameters/Path"
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/yaml:
+            schema:
+              $ref: "#/components/schemas/Value"
+            examples:
+              integer:
+                value: |-
+                  9
+      responses:
+        "204":
+          $ref: "#/components/responses/Published"
+        "400":
+          $ref: "#/components/responses/BadPath"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/ScopeDeleted"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "413":
+          $ref: "#/components/responses/SourceTooLarge"
+        "422":
+          $ref: "#/components/responses/InvalidEdit"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    delete:
+      tags: [local]
+      operationId: resetParameter
+      summary: Reset one parameter at one scope to inheritance
+      description: >-
+        The `path` query parameter names the parameter. Its explicit override
+        at the scope is removed, so the parameter inherits from the scope above
+        or takes its default. A reset of a parameter that has no override
+        answers 204 with the `ETag` of the current revision. An operator
+        narrowed to override grants may call this route under the same grants
+        as `PUT`.
+      security:
+        - admin: []
+      parameters:
+        - $ref: "#/components/parameters/DC"
+        - $ref: "#/components/parameters/Zone"
+        - $ref: "#/components/parameters/Host"
+        - $ref: "#/components/parameters/Path"
+        - $ref: "#/components/parameters/IfMatch"
+      responses:
+        "204":
+          $ref: "#/components/responses/Published"
+        "400":
+          $ref: "#/components/responses/BadPath"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/ScopeDeleted"
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /admin/v1/backup:
+    get:
+      tags: [archive]
+      operationId: backupNamespace
+      summary: Export the whole namespace as a UCS archive
+      description: A tar archive of every head and every retained revision of the namespace, at most 64 MiB. The request is bounded to one minute, like every administrative write.
+      security:
+        - backup: []
+      responses:
+        "200":
+          description: The namespace archive.
+          content:
+            application/x-tar:
+              schema:
+                $ref: "#/components/schemas/Archive"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "413":
+          $ref: "#/components/responses/NamespaceTooLarge"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /admin/v1/restore:
+    post:
+      tags: [archive]
+      operationId: restoreNamespace
+      summary: Replace the namespace with a UCS archive
+      description: >-
+        The body is a UCS archive of at most 64 MiB, as `GET /admin/v1/backup`
+        produced it. The destination must hold no head and no revision: a
+        populated namespace answers 409. The server validates the archive
+        before it replaces anything, and the replacement is one transaction; a
+        commit MongoDB did not confirm answers 503 and names the revision that
+        may be visible.
+      security:
+        - restore: []
+      requestBody:
+        required: true
+        content:
+          application/x-tar:
+            schema:
+              $ref: "#/components/schemas/Archive"
+      responses:
+        "204":
+          description: The namespace is replaced.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/NamespacePopulated"
+        "413":
+          $ref: "#/components/responses/ArchiveTooLarge"
+        "422":
+          $ref: "#/components/responses/InvalidArchive"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+components:
+  securitySchemes:
+    readAll:
+      type: http
+      scheme: bearer
+      description: >-
+        `UCS_READ_ALL_TOKEN`, the workload credential that serves every
+        selector. The server compares the `Authorization` header with its
+        configured value in constant time.
+    readScoped:
+      type: http
+      scheme: bearer
+      description: >-
+        `UCS_READ_TOKEN`, the workload credential that serves the selectors
+        granted to it: one scope from `--application`, `--dc`, `--zone` and
+        `--host`, or the exact selectors of the `--read-selectors` file.
+    admin:
+      type: http
+      scheme: bearer
+      description: >-
+        `UCS_ADMIN_TOKEN`, the credential of the source operator the server is
+        configured for with `--admin-application` and `--admin-actor`. Without
+        `--admin-override-grants` the operator has the full source; with a
+        grants file it is narrowed to `HEAD`, `PATCH` and the local edits,
+        within the classes and scopes the grants name. Every route answers 403
+        for an application other than the configured one.
+    backup:
+      type: http
+      scheme: bearer
+      description: >-
+        `UCS_BACKUP_TOKEN`, the credential that enables the backup route;
+        without it the route doesn't exist.
+    restore:
+      type: http
+      scheme: bearer
+      description: >-
+        `UCS_RESTORE_TOKEN`, the credential that enables the restore route;
+        without it the route doesn't exist.
+
+  parameters:
+    Application:
+      name: application
+      in: path
+      required: true
+      description: >-
+        The application to read. One path segment: not empty, not `.` or `..`,
+        and no slash.
+      schema:
+        type: string
+        minLength: 1
+      examples:
+        default:
+          value: checkout
+    App:
+      name: app
+      in: path
+      required: true
+      description: The application the source operator is configured for. Any other value answers 403.
+      schema:
+        type: string
+        minLength: 1
+      examples:
+        default:
+          value: checkout
+    Revision:
+      name: revision
+      in: path
+      required: true
+      description: >-
+        A revision number: a canonical positive decimal, without padding, sign
+        or other characters.
+      schema:
+        type: string
+        pattern: "^[1-9][0-9]*$"
+      examples:
+        default:
+          value: "1"
+    DC:
+      name: dc
+      in: query
+      required: false
+      description: The data center of the scope. At most once; an empty value counts as omitted.
+      schema:
+        type: string
+      examples:
+        default:
+          value: east
+    Zone:
+      name: zone
+      in: query
+      required: false
+      description: The zone of the scope, required when `host` is given. At most once; an empty value counts as omitted.
+      schema:
+        type: string
+      examples:
+        default:
+          value: dc1
+    Host:
+      name: host
+      in: query
+      required: false
+      description: The host of the scope, inside `zone`. At most once; an empty value counts as omitted.
+      schema:
+        type: string
+      examples:
+        default:
+          value: worker-01
+    Path:
+      name: path
+      in: query
+      required: true
+      description: >-
+        The property path of the parameter: keys joined by dots and zero-based
+        sequence indices in brackets, as in `http.retries` and `tags[0]`; a
+        key that holds punctuation goes in brackets and quotes, as in
+        `["a.b"]`. Exactly one, and not empty. A path to a mapping is refused.
+      schema:
+        type: string
+        minLength: 1
+      examples:
+        default:
+          value: http.retries
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: >-
+        The revision the client saw, as the `ETag` of a previous answer:
+        exactly one quoted revision `ETag`, `"r12"`. A missing header answers
+        428; a malformed one, or a revision that is no longer the head, 412.
+      schema:
+        $ref: "#/components/schemas/RevisionETag"
+      examples:
+        default:
+          value: '"r12"'
+    IfNoneMatchCreate:
+      name: If-None-Match
+      in: header
+      required: true
+      description: >-
+        Exactly `*`: the create fails when the application already has a live
+        head. A missing header answers 428, any other value 412.
+      schema:
+        type: string
+        const: "*"
+      examples:
+        default:
+          value: "*"
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      required: false
+      description: The `ETag` of a representation the client holds. An unchanged one answers 304 without the body.
+      schema:
+        $ref: "#/components/schemas/RepresentationETag"
+    TimeoutMs:
+      name: X-UCS-Timeout-Ms
+      in: header
+      required: false
+      description: >-
+        The remaining budget of a client that owns its retries, in
+        milliseconds: a positive integer, or the read is refused with 400. The
+        read then makes exactly one attempt under that deadline instead of
+        retrying under the server's policy.
+      schema:
+        type: integer
+        minimum: 1
+      examples:
+        default:
+          value: 250
+
+  headers:
+    ETag:
+      description: The revision of the answer. On the administrative routes `"r12"`, the number of the revision; on the read route `"r12-<sha256>"`, the revision and the digest of the YAML served.
+      schema:
+        type: string
+      examples:
+        default:
+          value: '"r12"'
+    Revision:
+      description: The number of the revision served, as a decimal.
+      schema:
+        type: integer
+      examples:
+        default:
+          value: 12
+    Location:
+      description: The path of the created application.
+      schema:
+        type: string
+      examples:
+        default:
+          value: /admin/v1/applications/checkout
+    WWWAuthenticate:
+      description: The scheme the credential uses.
+      schema:
+        type: string
+        const: Bearer
+
+  requestBodies:
+    Source:
+      required: true
+      description: The complete source of the application, as `GET /admin/v1/applications/{app}` serves it.
+      content:
+        application/yaml:
+          schema:
+            $ref: "#/components/schemas/Source"
+          examples:
+            checkout:
+              summary: The checkout application of the repository fixtures
+              value: |-
+                apiVersion: ucs/v1
+                application: checkout
+                schema:
+                  http:
+                    type: object
+                    description: Settings for outgoing requests
+                    default: {timeoutMs: 1000, retries: 1}
+                    properties:
+                      retries:
+                        type: integer
+                        class: system
+                        default: 1
+                      timeoutMs:
+                        type: integer
+                        class: system
+                        description: Request deadline in milliseconds
+                        default: 1000
+                  features:
+                    type: object
+                    default: {coupons: false}
+                    properties:
+                      coupons:
+                        type: boolean
+                        class: business
+                        default: false
+                overrides:
+                  global:
+                    features: {coupons: true}
+                  zones:
+                    dc1:
+                      http: {timeoutMs: 750, retries: 3}
+                  hosts:
+                    dc1:
+                      worker-01:
+                        http: {timeoutMs: 500}
+
+  responses:
+    NoBody:
+      description: The answer has no body.
+    NotModified:
+      description: The representation the client holds is still the current one.
+      headers:
+        ETag:
+          $ref: "#/components/headers/ETag"
+    Source:
+      description: The source of the current revision.
+      headers:
+        ETag:
+          $ref: "#/components/headers/ETag"
+      content:
+        application/yaml:
+          schema:
+            $ref: "#/components/schemas/Source"
+    YAML:
+      description: The requested YAML view of the current revision.
+      headers:
+        ETag:
+          $ref: "#/components/headers/ETag"
+      content:
+        application/yaml:
+          schema:
+            type: string
+    Versions:
+      description: The retained revisions, newest first.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Versions"
+          examples:
+            three revisions:
+              value:
+                versions:
+                  - revision: 3
+                    deleted: false
+                    actor: operator
+                    operation: rollback
+                    createdAt: "2026-12-29T10:16:12Z"
+                  - revision: 2
+                    deleted: false
+                    actor: operator
+                    operation: update
+                    createdAt: "2026-12-29T10:14:40Z"
+                  - revision: 1
+                    deleted: false
+                    actor: operator
+                    operation: create
+                    createdAt: "2026-12-29T10:11:03Z"
+    Created:
+      description: The application is created; the `ETag` names its first revision and `Location` its path.
+      headers:
+        ETag:
+          $ref: "#/components/headers/ETag"
+        Location:
+          $ref: "#/components/headers/Location"
+    Published:
+      description: The write committed; the `ETag` names the new head, or the unchanged current revision when the write changed nothing.
+      headers:
+        ETag:
+          $ref: "#/components/headers/ETag"
+    Unauthorized:
+      description: The credential is absent, malformed or not the configured one. `WWW-Authenticate` offers the Bearer scheme.
+      headers:
+        WWW-Authenticate:
+          $ref: "#/components/headers/WWWAuthenticate"
+      content:
+        text/plain:
+          schema:
+            $ref: "#/components/schemas/PlainText"
+          examples:
+            default:
+              value: "authentication required"
+    Forbidden:
+      description: >-
+        The credential doesn't cover the request: `operation outside credential
+        scope` for an operator narrowed to grants on a full-source route, or
+        for another application in the path; `application outside credential
+        scope` for a source that declares another application; `patch outside
+        credential scope` or `change outside credential scope` for an edit no
+        grant covers; `selector outside credential scope` on the read route;
+        `loopback host required` on a listener without a token for a host that
+        isn't a numeric loopback address.
+      content:
+        text/plain:
+          schema:
+            $ref: "#/components/schemas/PlainText"
+          examples:
+            default:
+              value: "operation outside credential scope"
+    BadSelector:
+      description: >-
+        The selector doesn't parse or is incomplete: `invalid selector` for a
+        repeated, unknown or incomplete one, `invalid selector parameter` for
+        a parameter other than `dc`, `zone` and `host`, `invalid read
+        deadline` for an unusable `X-UCS-Timeout-Ms`. The two first answers
+        start with `invalid selector`, which is how a client tells a rejected
+        selector from any other bad request.
+      content:
+        text/plain:
+          schema:
+            $ref: "#/components/schemas/PlainText"
+          examples:
+            default:
+              value: "invalid selector"
+    BadBody:
+      description: The body could not be read, `could not read source`.
+      content:
+        text/plain:
+          schema:
+            $ref: "#/components/schemas/PlainText"
+          examples:
+            default:
+              value: "could not read source"
+    BadRevision:
+      description: >-
+        The revision in the path isn't a canonical positive decimal: `invalid
+        revision`, or `invalid target revision` on a rollback.
+      content:
+        text/plain:
+          schema:
+            $ref: "#/components/schemas/PlainText"
+          examples:
+            default:
+              value: "invalid revision"
+    BadScope:
+      description: >-
+        The scope query is invalid: a parameter other than `dc`, `zone` and
+        `host`, a repeated one, a `host` without its `zone`, or a query that
+        doesn't parse. `invalid scope or parameter path`.
+      content:
+        text/plain:
+          schema:
+            $ref: "#/components/schemas/PlainText"
+          examples:
+            default:
+              value: "invalid scope or parameter path"
+    BadPath:
+      description: >-
+        The scope or the `path` query is invalid: `invalid scope or parameter
+        path` when the query is malformed, the path is missing or empty, or
+        the path doesn't parse; `invalid parameter path` on a read whose path
+        addresses a mapping.
+      content:
+        text/plain:
+          schema:
+            $ref: "#/components/schemas/PlainText"
+          examples:
+            default:
+              value: "invalid scope or parameter path"
+    ConfigMissing:
+      description: The application has no live revision, `configuration missing`.
+      content:
+        text/plain:
+          schema:
+            $ref: "#/components/schemas/PlainText"
+          examples:
+            default:
+              value: "configuration missing"
+    SourceMissing:
+      description: The application was never created, is deleted or has no history; or the revision isn't retained. `source or revision missing`.
+      content:
+        text/plain:
+          schema:
+            $ref: "#/components/schemas/PlainText"
+          examples:
+            default:
+              value: "source or revision missing"
+    TargetMissing:
+      description: The revision to roll back to isn't retained, `target revision missing`.
+      content:
+        text/plain:
+          schema:
+            $ref: "#/components/schemas/PlainText"
+          examples:
+            default:
+              value: "target revision missing"
+    ScopeDeleted:
+      description: A configuration scope the application refers to was deleted with `ucsd storage delete-scope`. `configuration scope is deleted`.
+      content:
+        text/plain:
+          schema:
+            $ref: "#/components/schemas/PlainText"
+          examples:
+            default:
+              value: "configuration scope is deleted"
+    NamespacePopulated:
+      description: The namespace holds heads or revisions, `restore destination is populated`.
+      content:
+        text/plain:
+          schema:
+            $ref: "#/components/schemas/PlainText"
+          examples:
+            default:
+              value: "restore destination is populated"
+    PreconditionRequired:
+      description: >-
+        The precondition header is missing: `If-Match is required`, or
+        `If-None-Match is required` on a create.
+      content:
+        text/plain:
+          schema:
+            $ref: "#/components/schemas/PlainText"
+          examples:
+            default:
+              value: "If-Match is required"
+    PreconditionFailed:
+      description: >-
+        The precondition doesn't hold: `expected a revision ETag` when
+        `If-Match` isn't exactly one `"r12"`, `expected If-None-Match: *` on a
+        create, `revision precondition failed` when the revision named is no
+        longer the head, or when the application already exists on a create.
+        The read route answers 412 without a body when its `If-Match` doesn't
+        match the `ETag`.
+      content:
+        text/plain:
+          schema:
+            $ref: "#/components/schemas/PlainText"
+          examples:
+            default:
+              value: "revision precondition failed"
+    RangeNotSatisfiable:
+      description: >-
+        The `Range` doesn't overlap the representation, `invalid range: failed
+        to overlap`.
+      content:
+        text/plain:
+          schema:
+            $ref: "#/components/schemas/PlainText"
+          examples:
+            default:
+              value: "invalid range: failed to overlap"
+    SourceTooLarge:
+      description: The body exceeds the source limit of 16 MiB, `source exceeds 16 MiB`.
+      content:
+        text/plain:
+          schema:
+            $ref: "#/components/schemas/PlainText"
+          examples:
+            default:
+              value: "source exceeds 16 MiB"
+    NamespaceTooLarge:
+      description: The namespace exceeds the archive limit of 64 MiB, `namespace exceeds the archive size limit`.
+      content:
+        text/plain:
+          schema:
+            $ref: "#/components/schemas/PlainText"
+          examples:
+            default:
+              value: "namespace exceeds the archive size limit"
+    ArchiveTooLarge:
+      description: The archive exceeds the limit of 64 MiB, `archive exceeds the size limit`.
+      content:
+        text/plain:
+          schema:
+            $ref: "#/components/schemas/PlainText"
+          examples:
+            default:
+              value: "archive exceeds the size limit"
+    InvalidSource:
+      description: >-
+        The source isn't valid UCS YAML, or cannot be stored as BSON. The body
+        is the validation message, `invalid source document: line 3: expected
+        a mapping`, which names the path and the line at fault in the client's
+        own document and is cut to 512 bytes; or `configuration cannot be
+        stored as BSON`.
+      content:
+        text/plain:
+          schema:
+            $ref: "#/components/schemas/PlainText"
+          examples:
+            default:
+              value: "invalid source document: line 3: expected a mapping"
+    InvalidPatch:
+      description: >-
+        The patch isn't a valid override patch. The body is the validation
+        message, which starts with `override patch: invalid source document`
+        and names the line at fault.
+      content:
+        text/plain:
+          schema:
+            $ref: "#/components/schemas/PlainText"
+          examples:
+            default:
+              value: "override patch: invalid source document: line 1: unknown: unknown property"
+    InvalidEdit:
+      description: >-
+        The local overrides or the parameter value isn't valid for the schema.
+        The body is the validation message, `invalid source document: line 1:
+        http.retries: expected integer, found a string`, or the fixed text
+        `invalid local overrides` or `invalid parameter value`.
+      content:
+        text/plain:
+          schema:
+            $ref: "#/components/schemas/PlainText"
+          examples:
+            default:
+              value: "invalid source document: line 1: http.retries: expected integer, found a string"
+    InvalidArchive:
+      description: The body isn't a valid UCS archive, `invalid archive`.
+      content:
+        text/plain:
+          schema:
+            $ref: "#/components/schemas/PlainText"
+          examples:
+            default:
+              value: "invalid archive"
+    Tombstone:
+      description: The revision to roll back to is a tombstone, `cannot roll back to a tombstone`.
+      content:
+        text/plain:
+          schema:
+            $ref: "#/components/schemas/PlainText"
+          examples:
+            default:
+              value: "cannot roll back to a tombstone"
+    Unavailable:
+      description: >-
+        The storage couldn't complete the operation and nothing changed:
+        `publication unavailable`, `source unavailable`, `backup unavailable`,
+        `restore unavailable` or `configuration unavailable`; the agent's
+        upstream rejected its credential, `upstream rejected the agent
+        credential`; or a commit's outcome is unknown, `commit outcome unknown;
+        re-read the head before retrying (revision 7 may be visible)`, in which
+        case re-read the head before any retry. The cause is in the server log.
+      content:
+        text/plain:
+          schema:
+            $ref: "#/components/schemas/PlainText"
+          examples:
+            unavailable:
+              summary: The storage failed and nothing changed.
+              value: publication unavailable
+            indeterminate:
+              summary: A commit that MongoDB did not confirm; the revision may be visible.
+              value: commit outcome unknown; re-read the head before retrying (revision 7 may be visible)
+
+  schemas:
+    PlainText:
+      type: string
+      description: One line of text, ended by a newline.
+    Source:
+      type: string
+      description: >-
+        A UCS source document (`apiVersion: ucs/v1`), at most 16 MiB; the
+        source schema reference of the documentation describes its sections.
+    Patch:
+      type: string
+      description: >-
+        An override patch: a YAML mapping with the sections `global`, `zones`,
+        `hosts` and `dcs` of the source's `overrides`, at most 16 MiB.
+    Overrides:
+      type: string
+      description: A YAML mapping of the parameters overridden at one scope, at most 16 MiB.
+    Value:
+      type: string
+      description: One YAML value, at most 16 MiB.
+    Archive:
+      type: string
+      format: binary
+      description: >-
+        A UCS archive: a tar archive of the namespace, at most 64 MiB.
+    RevisionETag:
+      type: string
+      pattern: '^"r[1-9][0-9]*"$'
+      description: >-
+        The `ETag` of a revision on the administrative routes: a quoted `r`
+        and the revision number.
+      examples: ['"r12"']
+    RepresentationETag:
+      type: string
+      pattern: '^"r[1-9][0-9]*-[0-9a-f]{64}"$'
+      description: >-
+        The `ETag` of a representation on the read route: a quoted `r`, the
+        revision number, a hyphen and the SHA-256 of the YAML served.
+      examples:
+        [
+          '"r12-5132493323a7214d08c411fdfe3fdf97f569b0794506cef8d66d0b3638713466"',
+        ]
+    Version:
+      type: object
+      required: [revision, deleted, actor, operation, createdAt]
+      properties:
+        revision:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The number of the revision; the first revision of an application is 1.
+        deleted:
+          type: boolean
+          description: Whether the revision is a tombstone, which carries no source.
+        actor:
+          type: string
+          description: The identity the server recorded as the author, `--admin-actor`.
+        operation:
+          type: string
+          enum: [create, update, delete, rollback]
+        createdAt:
+          type: string
+          format: date-time
+          description: When the revision was published, in UTC.
+    Versions:
+      type: object
+      required: [versions]
+      properties:
+        versions:
+          type: array
+          items:
+            $ref: "#/components/schemas/Version"
+    Provenance:
+      type: string
+      description: A YAML mapping with `effective`, `local` and `inherited`, each `{present, value}`, and `source`, the scope the parameter comes from.

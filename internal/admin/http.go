@@ -73,7 +73,7 @@ type SourceOptions struct {
 // /admin/v1/applications. FullSource permits every operation; otherwise Grants
 // authorizes individual override edits and an empty list denies all edits.
 func RegisterSourceRoutes(mux *http.ServeMux, opts SourceOptions) {
-	(&sourceRoutes{opts: opts, credential: newCredential(opts.Token)}).register(mux)
+	(&sourceRoutes{opts: opts, credential: newCredential(opts.Token)}).register(&routeMux{mux: mux})
 }
 
 // sourceRoutes is one operator's view of one application's source.
@@ -82,18 +82,57 @@ type sourceRoutes struct {
 	credential credential
 }
 
-// register registers the source, history, rollback and deletion routes.
-func (s *sourceRoutes) register(mux *http.ServeMux) {
+// register registers the source, history, rollback and deletion routes, then
+// the local-configuration routes. The allowScoped argument of the wrappers
+// and the Scoped field of a route say the same thing: whether an operator
+// narrowed to override grants may call the route.
+func (s *sourceRoutes) register(mux *routeMux) {
 	const item = applicationBase + "/{app}"
-	mux.HandleFunc("POST "+applicationBase, s.handleWrite(false, s.create))
-	mux.HandleFunc("GET "+item, s.handleRead(false, s.get))
-	mux.HandleFunc("HEAD "+item, s.handleRead(true, s.head))
-	mux.HandleFunc("PUT "+item, s.handleWrite(false, s.replace))
-	mux.HandleFunc("PATCH "+item, s.handleWrite(true, s.replace))
-	mux.HandleFunc("POST "+item+"/rollback/{revision}", s.handleWrite(false, s.rollback))
-	mux.HandleFunc("DELETE "+item, s.handleWrite(false, s.remove))
-	mux.HandleFunc("GET "+item+"/versions", s.handleRead(false, s.listVersions))
-	mux.HandleFunc("GET "+item+"/versions/{revision}", s.handleRead(false, s.version))
+	mux.HandleFunc(Route{
+		Method: http.MethodPost, Pattern: applicationBase, Credential: CredentialAdmin,
+		Description: "Create the application with the first revision of its source.",
+	},
+		s.handleWrite(false, s.create))
+	mux.HandleFunc(Route{
+		Method: http.MethodGet, Pattern: item, Credential: CredentialAdmin,
+		Description: "Serve the source of the current revision.",
+	},
+		s.handleRead(false, s.get))
+	mux.HandleFunc(Route{
+		Method: http.MethodHead, Pattern: item, Credential: CredentialAdmin, Scoped: true,
+		Description: "Serve the revision of the current source, without the body.",
+	},
+		s.handleRead(true, s.head))
+	mux.HandleFunc(Route{
+		Method: http.MethodPut, Pattern: item, Credential: CredentialAdmin,
+		Description: "Publish the request body as the next revision of the source.",
+	},
+		s.handleWrite(false, s.replace))
+	mux.HandleFunc(Route{
+		Method: http.MethodPatch, Pattern: item, Credential: CredentialAdmin, Scoped: true,
+		Description: "Merge an override patch into the source and publish it as the next revision.",
+	},
+		s.handleWrite(true, s.replace))
+	mux.HandleFunc(Route{
+		Method: http.MethodPost, Pattern: item + "/rollback/{revision}", Credential: CredentialAdmin,
+		Description: "Publish a retained revision as the new head.",
+	},
+		s.handleWrite(false, s.rollback))
+	mux.HandleFunc(Route{
+		Method: http.MethodDelete, Pattern: item, Credential: CredentialAdmin,
+		Description: "Publish a tombstone: delete the application.",
+	},
+		s.handleWrite(false, s.remove))
+	mux.HandleFunc(Route{
+		Method: http.MethodGet, Pattern: item + "/versions", Credential: CredentialAdmin,
+		Description: "List the retained history, newest first, as JSON.",
+	},
+		s.handleRead(false, s.listVersions))
+	mux.HandleFunc(Route{
+		Method: http.MethodGet, Pattern: item + "/versions/{revision}", Credential: CredentialAdmin,
+		Description: "Serve one retained revision: its source, or its metadata when it is a tombstone.",
+	},
+		s.handleRead(false, s.version))
 	s.registerLocal(mux)
 }
 
