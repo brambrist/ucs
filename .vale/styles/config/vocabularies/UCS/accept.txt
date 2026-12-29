@@ -3,8 +3,10 @@
 BSON
 DC
 DevOps
+Diátaxis
 ETag
 MongoDB
+Redoc
 UCS
 YAML
 mongod

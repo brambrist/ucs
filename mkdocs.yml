@@ -26,6 +26,11 @@ strict: true
 docs_dir: docs
 site_dir: site
 
+# Pages that are documentation for contributors, not for the site's readers.
+# They are still linted and link-checked; they are only left out of the build.
+exclude_docs: |
+  README.md
+
 # Files outside docs/ that `mkdocs serve` must watch as well.
 watch:
   - api/openapi.yaml
