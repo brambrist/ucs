@@ -23,7 +23,7 @@ The navigation in `mkdocs.yml` lists every page in this order. A page that exist
 ## Hand-written and generated pages
 
 - Hand-written: every page except the two CLI reference pages.
-- Generated: `reference/cli/ucsd.md` and `reference/cli/ucsctl.md`. A script renders them from the help text of the binaries; they start with a comment that marks them as generated, and `make` excludes them from markdownlint, prettier and Vale. Regenerate them, never edit them.
+- Generated: `reference/cli/ucsd.md` and `reference/cli/ucsctl.md`. A script renders them from the help text of the binaries; they start with a comment that marks them as generated, and the gate configuration excludes them from markdownlint, prettier and Vale. Regenerate them, never edit them.
 - Rendered, not copied: `reference/rest-api.md` is a hand-written page around a Redoc view of `api/openapi.yaml`. The hook `tools/docs/mkdocs_hooks.py` hands the contract to the build under its repository path, so the file has one home and the page always shows the current contract.
 - The toolchain: `tools/docs/requirements.txt` (Python), `tools/docs/package.json` (Node) and `.python-version` (the Python floor). The gate configuration lives at the repository root: `.markdownlint-cli2.yaml`, `.prettierrc`, `.prettierignore`, `.vale.ini`, `lychee.toml` and `.spectral.yaml`.
 
@@ -36,7 +36,7 @@ make docs-format    # prettier and the markdownlint fixes, in place
 make docs-check     # the gate, the same one the CI docs job runs
 ```
 
-`make docs-install` needs `python3` (3.10 or newer; `PYTHON=` selects another interpreter), Node 22 or newer with npm, and `vale` and `lychee` on `PATH` (`brew install vale lychee`).
+`make docs-install` needs `python3` (3.10 or newer, the supported floor; the current pins also run on 3.9, the Python of the macOS Command Line Tools; `PYTHON=` selects another interpreter), Node 22 or newer with npm, and `vale` and `lychee` on `PATH` (`brew install vale lychee`).
 
 `make docs-check` runs four targets and stops at the first failure:
 
@@ -55,7 +55,7 @@ markdownlint runs with its default rules. The ones that come up most: the first 
 
 ### Formatting
 
-prettier formats Markdown and YAML with `proseWrap: preserve` and never touches code blocks: it aligns tables and removes doubled blank lines, nothing else. `make docs-format` applies it.
+prettier formats Markdown and YAML with `proseWrap: preserve` and never touches code blocks: it aligns tables, removes doubled blank lines and normalizes emphasis and list markers; your words, your line wrap and your examples stay as written. `make docs-format` applies it.
 
 ### Prose
 

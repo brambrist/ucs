@@ -1,6 +1,6 @@
 # lychee link checker. The gate is `make docs-link-check`, which runs
 #
-#   lychee 'docs/**/*.md' README.md 'cmd/**/*.md' test/README.md build/README.md api/README.md
+#   lychee 'docs/**/*.md' <every *.md at the repository root> 'cmd/**/*.md' test/README.md build/README.md api/README.md
 #
 # in offline mode: every link to a local file must resolve, and every #fragment
 # must match a heading or an id in that file. Remote links are skipped, not
