@@ -2,10 +2,10 @@
 
 `build/Dockerfile` packages `ucsd` and `ucsctl` as static binaries on [distroless `static`](https://github.com/GoogleContainerTools/distroless): no shell, no package manager, CA certificates and time zone data, running as the unprivileged `nonroot` user (uid 65532).
 
-| Stage | Image | Purpose |
-| --- | --- | --- |
-| `build` | `golang:1.27-alpine` | Compiles `./cmd/...` with `CGO_ENABLED=0` and `-trimpath` into `/out`. |
-| final | `gcr.io/distroless/static-debian12:nonroot` | Copies `/out/ucsd` and `/out/ucsctl` into `/usr/local/bin`. |
+| Stage   | Image                                       | Purpose                                                                |
+| ------- | ------------------------------------------- | ---------------------------------------------------------------------- |
+| `build` | `golang:1.27-alpine`                        | Compiles `./cmd/...` with `CGO_ENABLED=0` and `-trimpath` into `/out`. |
+| final   | `gcr.io/distroless/static-debian12:nonroot` | Copies `/out/ucsd` and `/out/ucsctl` into `/usr/local/bin`.            |
 
 The builder image must not be older than the `go` directive in `go.mod`. Bump it in the same change that bumps `go.mod`.
 
@@ -21,11 +21,11 @@ docker build -f build/Dockerfile \
   --tag ucs:local .
 ```
 
-| Build arg | Stamps | Default | Makefile variable |
-| --- | --- | --- | --- |
-| `VERSION` | `buildinfo.Version` | `dev` | `VERSION` |
-| `COMMIT` | `buildinfo.Commit` | `unknown` | `COMMIT` |
-| `DATE` | `buildinfo.Date` | `unknown` | `BUILD_DATE` |
+| Build arg | Stamps              | Default   | Makefile variable |
+| --------- | ------------------- | --------- | ----------------- |
+| `VERSION` | `buildinfo.Version` | `dev`     | `VERSION`         |
+| `COMMIT`  | `buildinfo.Commit`  | `unknown` | `COMMIT`          |
+| `DATE`    | `buildinfo.Date`    | `unknown` | `BUILD_DATE`      |
 
 The defaults are what `internal/buildinfo` reports for an unstamped binary. With a buildx builder that uses the `docker-container` driver, add `--load` to keep the result in the local image store.
 

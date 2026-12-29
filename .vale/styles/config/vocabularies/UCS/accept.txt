@@ -1,0 +1,14 @@
+# Project vocabulary: terms the Vale spelling rule must accept, one per line.
+# Edit freely; `make docs-lint` picks the change up without any install step.
+BSON
+DC
+DevOps
+ETag
+MongoDB
+UCS
+YAML
+mongod
+mongosh
+testdata
+ucsd
+ucsctl

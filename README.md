@@ -61,11 +61,11 @@ restores inheritance.
 
 The checkout example produces these effective values. A host selector always includes its zone. [Complete source YAML](testdata/checkout.yaml) · [Resolved worker file](testdata/worker-01.resolved.yaml)
 
-| Selector | http.timeoutMs | http.retries | features.coupons |
-| --- | ---: | ---: | --- |
-| checkout | 1000 | 1 | true |
-| checkout / dc1 | 750 | 3 | true |
-| checkout / dc1 / worker-01 | 500 | 3 | true |
+| Selector                   | http.timeoutMs | http.retries | features.coupons |
+| -------------------------- | -------------: | -----------: | ---------------- |
+| checkout                   |           1000 |            1 | true             |
+| checkout / dc1             |            750 |            3 | true             |
+| checkout / dc1 / worker-01 |            500 |            3 | true             |
 
 Updating the DC retry count changes the value inherited by worker-01 while preserving its host-specific timeout.
 
@@ -73,7 +73,7 @@ Updating the DC retry count changes the value inherited by worker-01 while prese
 
 For a local source document, read the YAML bytes and pass them to `source.Parse(data, revision)` from `github.com/brambrist/ucs/source`. It validates all scopes and returns an immutable `ucs.Reader`. Supply the revision associated with those bytes. The checkout fixture can be exercised with `go test ./source -run TestCheckout -v`. [Source reader](source/source.go)
 
-The following application function accepts a reader supplied by the caller. It returns a snapshot containing the application revision and caller-owned YAML bytes. The retry policy defaults to three attempts, 600 ms per attempt, and two seconds overall. An earlier caller deadline takes precedence. [Reader contract](client.go) · [Read policy](read_policy.go)
+The following application function accepts a reader supplied by the caller. It returns a snapshot containing the application revision and caller-owned YAML bytes. The retry policy defaults to three attempts, 600 ms per attempt, and two seconds overall. An earlier caller deadline takes precedence. [Reader contract](reader.go) · [Read policy](read_policy.go)
 
 Use `snapshot.Lookup("application.runtime.worker.tags[0]")` to read a value by
 dot-separated path and zero-based sequence index. The returned `found` flag
@@ -217,13 +217,13 @@ The deployment design uses an active-active UCS tier with at least three ready i
 
 ## Repository guide
 
-| Path | Contents |
-| --- | --- |
-| Module root | Public Go types, read policy, and their tests |
-| `source/`, `embedded/`, `remote/` | Public packages: the YAML source reader, the MongoDB-backed reader, and the HTTP reader |
-| [internal](internal) | `server`, `cli`, `store` and its MongoDB `driver`, `admin`, `agent`, `archive`, `cache`, `resolver`, `logging`, the `mongotest` helper, and support packages |
-| [cmd/ucsd](cmd/ucsd/README.md) and [cmd/ucsctl](cmd/ucsctl/README.md) | Thin `main` packages that call `internal/server` and `internal/cli` |
-| [testdata](testdata) | Shared YAML fixtures for tests |
-| [test](test/README.md) | Integration environment: Compose fixture, `make mongo-up`, `make test-integration` |
-| [Behavioral specification](specs/001-unified-config/spec.md) | YAML model, inheritance, revision retention, and consistency |
-| [Acceptance scenarios](specs/001-unified-config/acceptance.md) | Correctness, failover, and load-test criteria |
+| Path                                                                  | Contents                                                                                                                                                     |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Module root                                                           | Public Go types, read policy, and their tests                                                                                                                |
+| `source/`, `embedded/`, `remote/`                                     | Public packages: the YAML source reader, the MongoDB-backed reader, and the HTTP reader                                                                      |
+| [internal](internal)                                                  | `server`, `cli`, `store` and its MongoDB `driver`, `admin`, `agent`, `archive`, `cache`, `resolver`, `logging`, the `mongotest` helper, and support packages |
+| [cmd/ucsd](cmd/ucsd/README.md) and [cmd/ucsctl](cmd/ucsctl/README.md) | Thin `main` packages that call `internal/server` and `internal/cli`                                                                                          |
+| [testdata](testdata)                                                  | Shared YAML fixtures for tests                                                                                                                               |
+| [test](test/README.md)                                                | Integration environment: Compose fixture, `make mongo-up`, `make test-integration`                                                                           |
+| [Behavioral specification](specs/001-unified-config/spec.md)          | YAML model, inheritance, revision retention, and consistency                                                                                                 |
+| [Acceptance scenarios](specs/001-unified-config/acceptance.md)        | Correctness, failover, and load-test criteria                                                                                                                |

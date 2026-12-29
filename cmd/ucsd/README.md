@@ -50,7 +50,6 @@ overrides:
             http: {retries: 5}
 ```
 
-
 The listener defaults to `127.0.0.1:8080`. Set `--tls-cert` and `--tls-key`
 when binding outside a numeric loopback address. `/livez` checks the HTTP
 listener and `/readyz` tracks warmup and subscription availability.
@@ -89,13 +88,13 @@ through UCS and defaults to 20. MongoDB retains older revision documents with
 `is_deleted: true`. Those documents are excluded from history, rollback, and
 namespace exports, and continue to occupy MongoDB storage.
 
-| Method | Path | Result |
-| --- | --- | --- |
-| `POST` | `/admin/v1/applications` | Create from source YAML with `If-None-Match: *`. Returns 201 with the new ETag and location. |
-| `DELETE` | `/admin/v1/applications/{app}` | Publish a tombstone with `If-Match` set to the current ETag. Returns 204 with the tombstone ETag. |
-| `GET` | `/admin/v1/applications/{app}/versions` | List retained revision metadata in a JSON `versions` array, newest first. |
-| `GET` | `/admin/v1/applications/{app}/versions/{revision}` | Return source YAML or a JSON tombstone record. Pruned revisions return 404. |
-| `POST` | `/admin/v1/applications/{app}/rollback/{revision}` | Publish a retained non-tombstone revision as a new head. Requires the current `If-Match` ETag. |
+| Method   | Path                                               | Result                                                                                            |
+| -------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `POST`   | `/admin/v1/applications`                           | Create from source YAML with `If-None-Match: *`. Returns 201 with the new ETag and location.      |
+| `DELETE` | `/admin/v1/applications/{app}`                     | Publish a tombstone with `If-Match` set to the current ETag. Returns 204 with the tombstone ETag. |
+| `GET`    | `/admin/v1/applications/{app}/versions`            | List retained revision metadata in a JSON `versions` array, newest first.                         |
+| `GET`    | `/admin/v1/applications/{app}/versions/{revision}` | Return source YAML or a JSON tombstone record. Pruned revisions return 404.                       |
+| `POST`   | `/admin/v1/applications/{app}/rollback/{revision}` | Publish a retained non-tombstone revision as a new head. Requires the current `If-Match` ETag.    |
 
 These routes require the full-source operator. Deleting an application marks its
 MongoDB head with `is_deleted: true` and publishes a tombstone revision.
@@ -128,14 +127,14 @@ The following routes extend `/admin/v1/applications/{app}`. The optional
 the local scope is the application's global overrides. The full source
 endpoint includes schema defaults.
 
-| Method and suffix | Result |
-| --- | --- |
-| `GET /local` | Export local overrides as YAML, including explicit nulls. |
-| `PUT /local` | Replace local overrides from a YAML mapping. Supply `If-Match`. |
-| `GET /effective` | Export resolved YAML with inherited values. |
-| `GET /parameter?path=...` | Return effective, local, and inherited values with presence flags and source scope. |
-| `PUT /parameter?path=...` | Set a local parameter from one YAML value, including null. Supply `If-Match`. |
-| `DELETE /parameter?path=...` | Reset a local parameter to inheritance. Supply `If-Match`. |
+| Method and suffix            | Result                                                                              |
+| ---------------------------- | ----------------------------------------------------------------------------------- |
+| `GET /local`                 | Export local overrides as YAML, including explicit nulls.                           |
+| `PUT /local`                 | Replace local overrides from a YAML mapping. Supply `If-Match`.                     |
+| `GET /effective`             | Export resolved YAML with inherited values.                                         |
+| `GET /parameter?path=...`    | Return effective, local, and inherited values with presence flags and source scope. |
+| `PUT /parameter?path=...`    | Set a local parameter from one YAML value, including null. Supply `If-Match`.       |
+| `DELETE /parameter?path=...` | Reset a local parameter to inheritance. Supply `If-Match`.                          |
 
 Use dotted paths such as `application.runtime.port`, quoted mapping keys
 such as `application["logging.level"]`, and URL-encode the path parameter.

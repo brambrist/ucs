@@ -74,10 +74,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        go: ['1.26.x', 'stable']
+        go: ["1.26.x", "stable"]
         include:
           - os: macos-latest
-            go: 'stable'
+            go: "stable"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -149,7 +149,7 @@ jobs:
       matrix:
         # The oldest supported line at its newest patch, and the line the
         # container image builds with.
-        go: ['1.26.x', 'stable']
+        go: ["1.26.x", "stable"]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -175,7 +175,7 @@ jobs:
       # later standard-library security fixes that end up in the binaries.
       - uses: actions/setup-go@v7
         with:
-          go-version: '1.26.x'
+          go-version: "1.26.x"
       # Stamps VERSION, COMMIT and BUILD_DATE through BUILDINFO_LDFLAGS.
       - name: Build
         run: make build

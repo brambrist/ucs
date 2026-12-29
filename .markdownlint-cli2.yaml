@@ -1,0 +1,28 @@
+# markdownlint-cli2 configuration. Run with `make docs-lint`, or directly
+# from the repository root (the config is found automatically):
+#
+#   tools/docs/node_modules/.bin/markdownlint-cli2
+#
+# Every Markdown file is linted except the trees listed under `ignores`, each
+# with its reason. Rules are the markdownlint defaults plus the overrides below.
+
+globs:
+  - "**/*.md"
+
+ignores:
+  # Downloaded or generated trees (markdownlint-cli2 does not read .gitignore).
+  - ".venv/**"
+  - "**/node_modules/**"
+  - "site/**"
+  # Generated pages: the CLI reference script owns their layout (docs/README.md).
+  - "docs/reference/cli/**"
+
+config:
+  # Line length: prose keeps the wrap its author chose, and prettier preserves
+  # it (proseWrap: preserve), so long lines in tables and examples are fine.
+  MD013: false
+  # The only inline HTML element the hand-written pages use is the Redoc tag
+  # of mkdocs-redoc-tag on docs/reference/rest-api.md.
+  MD033:
+    allowed_elements:
+      - redoc

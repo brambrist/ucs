@@ -4,10 +4,10 @@ The integration tests run against a disposable single-member MongoDB replica set
 
 ## Environment variables
 
-| Variable | Purpose |
-| --- | --- |
-| `UCS_TEST_MONGO_URI` | Connection string of the replica set, for example `mongodb://127.0.0.1:27018/?replicaSet=ucs-test`. When unset, every integration test skips and `go test ./...` runs the unit suite only. |
-| `UCS_TEST_MONGO_FAILPOINTS=1` | Marks the instance as disposable and started with `enableTestCommands=1`. Without it the fail-point scenarios skip. |
+| Variable                      | Purpose                                                                                                                                                                                    |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `UCS_TEST_MONGO_URI`          | Connection string of the replica set, for example `mongodb://127.0.0.1:27018/?replicaSet=ucs-test`. When unset, every integration test skips and `go test ./...` runs the unit suite only. |
+| `UCS_TEST_MONGO_FAILPOINTS=1` | Marks the instance as disposable and started with `enableTestCommands=1`. Without it the fail-point scenarios skip.                                                                        |
 
 `mongotest.Connect` in `internal/mongotest` initiates the replica set by itself when it meets a server that was started with `--replSet ucs-test` but never initialized, then waits up to 30 seconds for a writable primary. Neither a local `mongod` nor a CI service container needs a separate `rs.initiate()` step.
 
@@ -53,18 +53,18 @@ The target runs one package at a time (`-p 1`). MongoDB keeps a single server-wi
 
 ## Layout
 
-| Path | Contents |
-| --- | --- |
-| [integration/compose.yaml](integration/compose.yaml) | The Docker Compose fixture |
-| [mongoshutdown](mongoshutdown/main.go) | Sends `shutdownServer` for `make mongo-down`; needs only Go |
+| Path                                                 | Contents                                                    |
+| ---------------------------------------------------- | ----------------------------------------------------------- |
+| [integration/compose.yaml](integration/compose.yaml) | The Docker Compose fixture                                  |
+| [mongoshutdown](mongoshutdown/main.go)               | Sends `shutdownServer` for `make mongo-down`; needs only Go |
 
 ## Makefile variables
 
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `MONGO_PORT` | `27018` | Port of the local replica set |
-| `MONGO_DBPATH` | `bin/mongo/data` | Data directory of the local replica set |
-| `MONGO_LOG` | `bin/mongo/mongod.log` | Log file of the local replica set |
-| `MONGO_PIDFILE` | `bin/mongo/mongod.pid` | PID file of the local replica set |
-| `MONGO_URI` | `mongodb://127.0.0.1:27018/?replicaSet=ucs-test` | Value of `UCS_TEST_MONGO_URI` |
-| `FAILPOINTS` | `1` | Value of `UCS_TEST_MONGO_FAILPOINTS` |
+| Variable        | Default                                          | Purpose                                 |
+| --------------- | ------------------------------------------------ | --------------------------------------- |
+| `MONGO_PORT`    | `27018`                                          | Port of the local replica set           |
+| `MONGO_DBPATH`  | `bin/mongo/data`                                 | Data directory of the local replica set |
+| `MONGO_LOG`     | `bin/mongo/mongod.log`                           | Log file of the local replica set       |
+| `MONGO_PIDFILE` | `bin/mongo/mongod.pid`                           | PID file of the local replica set       |
+| `MONGO_URI`     | `mongodb://127.0.0.1:27018/?replicaSet=ucs-test` | Value of `UCS_TEST_MONGO_URI`           |
+| `FAILPOINTS`    | `1`                                              | Value of `UCS_TEST_MONGO_FAILPOINTS`    |

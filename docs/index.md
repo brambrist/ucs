@@ -4,14 +4,14 @@ UCS is the Unified Configuration Service. Every application owns one versioned Y
 
 The pages are grouped by the kind of question they answer.
 
-| Section | Question it answers | Start with |
-| --- | --- | --- |
-| [Getting started](getting-started/quickstart.md) | How do I run UCS for the first time? | [Quickstart](getting-started/quickstart.md) |
-| How-to guides | How do I accomplish a specific task? | [Run the read server](how-to/run-server.md) |
-| Reference | What exactly is the interface? | [REST API](reference/rest-api.md) |
-| Explanation | Why is UCS built this way? | [Architecture](explanation/architecture.md) |
-| Decisions | Which alternatives were considered and rejected? | [Architecture decision records](adr/index.md) |
-| Specifications | What did the specification ask for? | [Specification index](specs/index.md) |
+| Section                                          | Question it answers                              | Start with                                    |
+| ------------------------------------------------ | ------------------------------------------------ | --------------------------------------------- |
+| [Getting started](getting-started/quickstart.md) | How do I run UCS for the first time?             | [Quickstart](getting-started/quickstart.md)   |
+| How-to guides                                    | How do I accomplish a specific task?             | [Run the read server](how-to/run-server.md)   |
+| Reference                                        | What exactly is the interface?                   | [REST API](reference/rest-api.md)             |
+| Explanation                                      | Why is UCS built this way?                       | [Architecture](explanation/architecture.md)   |
+| Decisions                                        | Which alternatives were considered and rejected? | [Architecture decision records](adr/index.md) |
+| Specifications                                   | What did the specification ask for?              | [Specification index](specs/index.md)         |
 
 ## The two binaries
 

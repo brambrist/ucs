@@ -17,17 +17,17 @@ File mode takes the complete selector from startup parameters. Loopback mode tak
 
 Paths below are relative to /admin/v1. Use TLS and authenticated principals on remote listeners. Derive roles from administrator-managed identity mappings. Audit writes with actor, application, affected scopes and revision.
 
-| Method and path | Request and result |
-| --- | --- |
-| POST /applications | Complete source YAML and If-None-Match: *. Create a missing application, return 201 and a head ETag. |
-| GET /applications/{app} | Return complete current source YAML and head ETag. |
-| PUT /applications/{app} | Replace complete source YAML. Require matching application name and If-Match head ETag. Return new head ETag. |
-| PATCH /applications/{app} | Merge a YAML mapping into overrides only. Null removes an override. Validate the resulting source. Require If-Match. |
-| DELETE /applications/{app} | Require If-Match and publish a tombstone. Return 204. |
-| GET /applications/{app}/versions | Return retained revision numbers, timestamps, actors and deletion flags. |
-| GET /applications/{app}/versions/{revision} | Return retained source or tombstone record. Return 404 for pruned history. |
-| GET /backup | Export a versioned archive of heads and retained revisions at one consistent snapshot. |
-| POST /restore | Import a validated archive into an empty namespace. Reject a populated destination with 409. |
+| Method and path                             | Request and result                                                                                                   |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| POST /applications                          | Complete source YAML and If-None-Match: *. Create a missing application, return 201 and a head ETag.                 |
+| GET /applications/{app}                     | Return complete current source YAML and head ETag.                                                                   |
+| PUT /applications/{app}                     | Replace complete source YAML. Require matching application name and If-Match head ETag. Return new head ETag.        |
+| PATCH /applications/{app}                   | Merge a YAML mapping into overrides only. Null removes an override. Validate the resulting source. Require If-Match. |
+| DELETE /applications/{app}                  | Require If-Match and publish a tombstone. Return 204.                                                                |
+| GET /applications/{app}/versions            | Return retained revision numbers, timestamps, actors and deletion flags.                                             |
+| GET /applications/{app}/versions/{revision} | Return retained source or tombstone record. Return 404 for pruned history.                                           |
+| GET /backup                                 | Export a versioned archive of heads and retained revisions at one consistent snapshot.                               |
+| POST /restore                               | Import a validated archive into an empty namespace. Reject a populated destination with 409.                         |
 
 Use 401 for missing identity, 403 for denied access, 422 for invalid source, 428 for missing write preconditions and 412 for failed preconditions. On conflicts the client downloads the new head before deciding whether to retry.
 

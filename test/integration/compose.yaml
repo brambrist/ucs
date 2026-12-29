@@ -2,7 +2,17 @@
 services:
   mongo:
     image: mongo:8.0
-    command: ["mongod", "--replSet", "ucs-test", "--bind_ip_all", "--port", "27018", "--setParameter", "enableTestCommands=1"]
+    command:
+      [
+        "mongod",
+        "--replSet",
+        "ucs-test",
+        "--bind_ip_all",
+        "--port",
+        "27018",
+        "--setParameter",
+        "enableTestCommands=1",
+      ]
     ports:
       - "127.0.0.1:27018:27018"
     tmpfs:

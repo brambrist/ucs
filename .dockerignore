@@ -19,3 +19,9 @@ test/
 specs/
 *.md
 **/*.md
+
+# Documentation tooling and output (make docs-install, make docs-build)
+.venv/
+tools/docs/
+site/
+.vale/
