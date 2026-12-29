@@ -3,6 +3,7 @@
 # Usage:
 #   make            # show help
 #   make check      # fmt-check + vet + lint + race tests (what CI runs)
+#   make docs-install docs-check   # documentation toolchain and gate (CI docs job)
 
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
@@ -63,13 +64,39 @@ CMD_SOURCES := $(sort $(wildcard cmd/*/main.go))
 CMD_NAMES   := $(notdir $(patsubst cmd/%/main.go,%,$(CMD_SOURCES)))
 BINARIES    := $(addprefix $(BIN_DIR)/,$(CMD_NAMES))
 
+# --------------------------------------------------------------- documentation ---
+# Docs-as-code toolchain (see docs/README.md). `make docs-install` puts the
+# Python packages into $(VENV)/ at the repository root from the pins in
+# tools/docs/requirements.txt, the Node packages into tools/docs/node_modules
+# from the lockfile, and the Vale style pack into .vale/styles. Vale and
+# lychee themselves come from the platform (brew install vale lychee); CI
+# downloads the pinned releases.
+PYTHON          ?= python3
+VENV            := .venv
+DOCS_TOOLS      := tools/docs
+NODE_BIN        := $(DOCS_TOOLS)/node_modules/.bin
+MARKDOWNLINT    := $(NODE_BIN)/markdownlint-cli2
+PRETTIER        := $(NODE_BIN)/prettier
+SPECTRAL        := $(NODE_BIN)/spectral
+MKDOCS          := $(VENV)/bin/mkdocs
+# Material 9.7 prints a notice about the next major version of MkDocs on every
+# run. It is not a build warning; hiding it keeps the real output readable.
+MKDOCS_ENV      := NO_MKDOCS_2_WARNING=1
+
+# Everything prettier formats and checks; .prettierignore narrows it. The
+# Markdown lychee checks (the globs reach lychee quoted, it expands them).
+PRETTIER_FILES  := "**/*.md" "**/*.{yaml,yml}"
+LYCHEE_FILES    := 'docs/**/*.md' $(wildcard *.md) 'cmd/**/*.md' test/README.md build/README.md api/README.md
+# The prose Vale checks; .vale.ini limits the lint to the files in its scope.
+VALE_ROOTS      := docs $(wildcard *.md)
+
 # ------------------------------------------------------------------- targets ---
 .PHONY: help
 help: ## Show this help
 	@printf '\033[1mUCS — Unified Configuration Service\033[0m\n\n'
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) \
-		| awk -F':.*?## ' '{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
-	@printf '\n  Variables: GO, VERSION, COMMIT, BUILD_DATE, BIN_DIR\n\n'
+		| awk -F':.*?## ' '{printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
+	@printf '\n  Variables: GO, VERSION, COMMIT, BUILD_DATE, BIN_DIR, PYTHON\n\n'
 
 .PHONY: all
 all: build ## Alias for build
@@ -185,6 +212,59 @@ check: fmt-check vet lint test-race ## Full local gate: fmt-check + vet + lint +
 verify: ## Fail unless go.mod/go.sum are already tidy (no files modified)
 	@$(GO) mod tidy -diff
 	@$(GO) mod verify
+
+# The docs-* targets run the tools that `make docs-install` put in place, so
+# each one depends on this guard instead of failing with "command not found".
+.PHONY: docs-tools
+docs-tools:
+	@for tool in $(MKDOCS) $(MARKDOWNLINT) $(PRETTIER) $(SPECTRAL); do \
+		if [ ! -x "$$tool" ]; then echo "$$tool is missing: run make docs-install" >&2; exit 1; fi; \
+	done
+	@for tool in vale lychee; do \
+		if ! command -v "$$tool" >/dev/null 2>&1; then \
+			echo "$$tool is not on PATH: install it (brew install $$tool)" >&2; exit 1; \
+		fi; \
+	done
+
+.PHONY: docs-install
+docs-install: ## Install the docs toolchain: $(VENV)/, tools/docs/node_modules, Vale styles
+	@if [ ! -x $(VENV)/bin/python ]; then \
+		echo "==> creating $(VENV) with $$($(PYTHON) --version 2>&1)"; \
+		$(PYTHON) -m venv $(VENV); \
+	fi
+	$(VENV)/bin/python -m pip install --disable-pip-version-check -r $(DOCS_TOOLS)/requirements.txt
+	npm ci --prefix $(DOCS_TOOLS)
+	vale sync
+
+.PHONY: docs-format
+docs-format: docs-tools ## Apply prettier and the markdownlint fixes to the Markdown and YAML files
+	@$(PRETTIER) --write $(PRETTIER_FILES)
+	@$(MARKDOWNLINT) --fix
+
+.PHONY: docs-lint
+docs-lint: docs-tools ## Lint the docs: markdownlint, prettier --check, vale at error level
+	@$(MARKDOWNLINT)
+	@$(PRETTIER) --check $(PRETTIER_FILES)
+	@vale --minAlertLevel error $(VALE_ROOTS)
+
+.PHONY: docs-link-check
+docs-link-check: docs-tools ## Check local links and fragments of the docs Markdown (lychee, offline)
+	@lychee $(LYCHEE_FILES)
+
+.PHONY: docs-api-lint
+docs-api-lint: docs-tools ## Lint api/openapi.yaml with spectral (.spectral.yaml)
+	@$(SPECTRAL) lint api/openapi.yaml --ruleset .spectral.yaml
+
+.PHONY: docs-build
+docs-build: docs-tools ## Build the site into site/ (mkdocs build --strict: every warning fails)
+	@$(MKDOCS_ENV) $(MKDOCS) build --strict --clean
+
+.PHONY: docs-serve
+docs-serve: docs-tools ## Preview the site with live reload on http://127.0.0.1:8000
+	@$(MKDOCS_ENV) $(MKDOCS) serve
+
+.PHONY: docs-check
+docs-check: docs-lint docs-link-check docs-api-lint docs-build ## Full docs gate: docs-lint + docs-link-check + docs-api-lint + docs-build
 
 .PHONY: clean
 clean: ## Remove build artefacts
