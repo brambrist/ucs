@@ -2,7 +2,6 @@ package cli
 
 import (
 	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,7 +22,6 @@ func TestRunRequiresCredentials(t *testing.T) {
 	if err := os.WriteFile(sourcePath, checkoutFixture(t), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	logger := slog.New(slog.DiscardHandler)
 	for _, test := range []struct {
 		name string
 		args []string
@@ -61,7 +59,7 @@ func TestRunRequiresCredentials(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			err := Run(t.Context(), test.args, fixedEnv(test.env), io.Discard, logger)
+			err := Run(t.Context(), test.args, fixedEnv(test.env), Streams{Stdout: io.Discard, Stderr: io.Discard})
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("Run() = %v, want an error containing %q", err, test.want)
 			}

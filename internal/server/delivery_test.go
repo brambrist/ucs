@@ -199,7 +199,7 @@ func TestDeliveryParity(t *testing.T) {
 			done <- runAgent(fileCtx, []string{
 				"--upstream", fileUpstream.URL, "--output", output,
 				"--application", selector.Application, "--zone", selector.Zone, "--host", selector.Host,
-			}, os.Getenv, io.Discard, logger)
+			}, os.Getenv, io.Discard, io.Discard, logger)
 		}()
 		defer func() {
 			stop()
@@ -311,7 +311,9 @@ func TestDeliveryParity(t *testing.T) {
 		}
 		mux := http.NewServeMux()
 		const operator = "source-operator"
-		admin.RegisterSourceRoutes(mux, repo, adminSelector.Application, operator, "operator-fixture", nil)
+		admin.RegisterSourceRoutes(mux, admin.SourceOptions{
+			Repo: repo, Application: adminSelector.Application, Actor: operator, Token: "operator-fixture", FullSource: true,
+		})
 		path := "/admin/v1/applications/" + adminSelector.Application
 		request := func(method, path, principal, etag string, body []byte) *httptest.ResponseRecorder {
 			req := httptest.NewRequestWithContext(ctx, method, path, bytes.NewReader(body))
@@ -366,9 +368,12 @@ func TestDeliveryParity(t *testing.T) {
 		}
 
 		mux = http.NewServeMux()
-		admin.RegisterSourceRoutes(mux, repo, adminSelector.Application, "scoped-operator", "scoped-fixture", []admin.OverrideGrant{
-			{Class: "business"},
-			{Class: "system", Zone: "dc1", Host: "worker-01"},
+		admin.RegisterSourceRoutes(mux, admin.SourceOptions{
+			Repo: repo, Application: adminSelector.Application, Actor: "scoped-operator", Token: "scoped-fixture",
+			Grants: []admin.OverrideGrant{
+				{Class: admin.ClassBusiness},
+				{Class: admin.ClassSystem, Zone: "dc1", Host: "worker-01"},
+			},
 		})
 		metadata := request(http.MethodHead, path, "scoped-fixture", "", nil)
 		etag = metadata.Header().Get("ETag")
@@ -551,8 +556,11 @@ func testRemoteReadBudget(ctx context.Context, t *testing.T, db *mongo.Database)
 			beforeHTTP, beforeMongo := requests.Load(), reads.Load()
 			block.Store(true)
 			defer block.Store(false)
+			// The attempt gets the whole budget of the call, so it is the call
+			// that runs out of time while the MongoDB read is still blocked.
+			// A per-attempt deadline above the total one is not a valid policy.
 			reader, err := remote.New(server.URL, token, ucs.ReadPolicy{
-				Timeout: test.timeout, AttemptTimeout: 2 * time.Second, MaxAttempts: 3,
+				Timeout: test.timeout, AttemptTimeout: test.timeout, MaxAttempts: 3,
 			})
 			if err != nil {
 				t.Fatal(err)

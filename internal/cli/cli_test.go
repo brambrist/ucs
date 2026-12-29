@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -16,7 +15,6 @@ import (
 
 	"github.com/brambrist/ucs/internal/admin"
 	"github.com/brambrist/ucs/internal/buildinfo"
-	"github.com/brambrist/ucs/internal/logging"
 	"github.com/brambrist/ucs/internal/mongotest"
 	"github.com/brambrist/ucs/internal/store"
 	"github.com/brambrist/ucs/internal/store/driver"
@@ -46,7 +44,9 @@ func TestSourceRoundTrip(t *testing.T) {
 	}
 	const credential = "operator-cli-fixture"
 	mux := http.NewServeMux()
-	admin.RegisterSourceRoutes(mux, repo, "checkout", "cli-test", credential, nil)
+	admin.RegisterSourceRoutes(mux, admin.SourceOptions{
+		Repo: repo, Application: "checkout", Actor: "cli-test", Token: credential, FullSource: true,
+	})
 	server := httptest.NewServer(mux)
 	defer server.Close()
 	t.Setenv("UCS_ADMIN_URL", server.URL)
@@ -70,23 +70,19 @@ func TestSourceRoundTrip(t *testing.T) {
 		return out
 	}
 	var stdout, stderr bytes.Buffer
-	logger := logging.New(&stderr, "ucsctl", 0)
+	streams := Streams{Stdout: &stdout, Stderr: &stderr}
 	call := func(want []byte, etag string, args ...string) {
 		t.Helper()
 		stdout.Reset()
 		stderr.Reset()
-		if err := Run(ctx, args, os.Getenv, &stdout, logger); err != nil {
+		if err := Run(ctx, args, os.Getenv, streams); err != nil {
 			t.Fatal(err)
 		}
 		if !bytes.Equal(stdout.Bytes(), want) {
 			t.Fatalf("stdout differs from expected content")
 		}
-		var diagnostic struct {
-			ETag      string
-			Component string
-		}
-		if err := json.Unmarshal(stderr.Bytes(), &diagnostic); err != nil || diagnostic.ETag != etag || diagnostic.Component != "ucsctl" {
-			t.Fatalf("unexpected success diagnostic %q, err %v", stderr.String(), err)
+		if !strings.Contains(stderr.String(), etag) {
+			t.Fatalf("success diagnostic %q does not report ETag %s", stderr.String(), etag)
 		}
 		if strings.Contains(stderr.String(), credential) || strings.Contains(stderr.String(), "Settings for outgoing requests") {
 			t.Fatal("diagnostics exposed credentials or source")
@@ -107,7 +103,7 @@ func TestSourceRoundTrip(t *testing.T) {
 	if err != nil || !bytes.Equal(history, canonical(fixture)) {
 		t.Fatalf("retained source did not round-trip: %v", err)
 	}
-	if err := Run(ctx, []string{"upload", sourcePath, "--if-match", `"r1"`}, os.Getenv, &stdout, logger); err == nil ||
+	if err := Run(ctx, []string{"upload", sourcePath, "--if-match", `"r1"`}, os.Getenv, streams); err == nil ||
 		!strings.Contains(err.Error(), "HTTP 412") {
 		t.Fatalf("stale upload error = %v, want HTTP 412", err)
 	}
@@ -118,7 +114,7 @@ func TestSourceRoundTrip(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := Run(ctx, []string{"download", "checkout", "--revision", "3", "--out", historyPath}, os.Getenv, &stdout, logger); err == nil ||
+	if err := Run(ctx, []string{"download", "checkout", "--revision", "3", "--out", historyPath}, os.Getenv, streams); err == nil ||
 		!strings.Contains(err.Error(), "tombstone") {
 		t.Fatalf("tombstone download error = %v", err)
 	}
@@ -164,7 +160,7 @@ func TestFailedDownload(t *testing.T) {
 			defer server.Close()
 			t.Setenv("UCS_ADMIN_URL", server.URL)
 			var stdout bytes.Buffer
-			err := Run(t.Context(), []string{"download", "checkout"}, os.Getenv, &stdout, logging.New(io.Discard, "ucsctl", 0))
+			err := Run(t.Context(), []string{"download", "checkout"}, os.Getenv, Streams{Stdout: &stdout, Stderr: io.Discard})
 			if err == nil || !strings.Contains(err.Error(), test.want) || strings.Contains(err.Error(), credential) {
 				t.Fatalf("unexpected download error: %v", err)
 			}
@@ -201,7 +197,7 @@ func TestDownloadWriteFailurePreservesDestination(t *testing.T) {
 
 func TestVersionFlag(t *testing.T) {
 	var stdout bytes.Buffer
-	if err := Run(t.Context(), []string{"--version"}, os.Getenv, &stdout, logging.New(io.Discard, "ucsctl", 0)); err != nil {
+	if err := Run(t.Context(), []string{"--version"}, os.Getenv, Streams{Stdout: &stdout, Stderr: io.Discard}); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := stdout.String(), buildinfo.Describe("ucsctl")+"\n"; got != want {

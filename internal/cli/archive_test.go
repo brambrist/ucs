@@ -15,7 +15,6 @@ import (
 
 	"github.com/brambrist/ucs/internal/admin"
 	"github.com/brambrist/ucs/internal/archive"
-	"github.com/brambrist/ucs/internal/logging"
 	"github.com/brambrist/ucs/internal/mongotest"
 	"github.com/brambrist/ucs/internal/store"
 	"github.com/brambrist/ucs/internal/store/driver"
@@ -42,7 +41,9 @@ func TestArchiveRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 		mux := http.NewServeMux()
-		admin.RegisterArchiveRoutes(mux, adapter, backupCredential, restoreCredential)
+		admin.RegisterArchiveRoutes(mux, admin.ArchiveOptions{
+			Store: adapter, BackupToken: backupCredential, RestoreToken: restoreCredential,
+		})
 		server := httptest.NewServer(mux)
 		t.Cleanup(server.Close)
 		return adapter, repo, server.URL
@@ -62,11 +63,10 @@ func TestArchiveRoundTrip(t *testing.T) {
 		}
 	}
 
-	var diagnostics bytes.Buffer
-	logger := logging.New(&diagnostics, "ucsctl", 0)
-	var backup bytes.Buffer
+	var diagnostics, backup bytes.Buffer
+	streams := Streams{Stdout: &backup, Stderr: &diagnostics}
 	t.Setenv("UCS_ADMIN_URL", originURL)
-	if err := Run(ctx, []string{"backup"}, os.Getenv, &backup, logger); err != nil {
+	if err := Run(ctx, []string{"backup"}, os.Getenv, streams); err != nil {
 		t.Fatal(err)
 	}
 	snapshot, err := archive.Decode(bytes.NewReader(backup.Bytes()))
@@ -94,14 +94,14 @@ func TestArchiveRoundTrip(t *testing.T) {
 		destination, repo, endpoint := newNamespace(t)
 		t.Setenv("UCS_ADMIN_URL", endpoint)
 		var stdout bytes.Buffer
-		if err := Run(ctx, []string{"restore", "--from", badPath}, os.Getenv, &stdout, logger); err == nil || !strings.Contains(err.Error(), "HTTP 422") {
+		if err := Run(ctx, []string{"restore", "--from", badPath}, os.Getenv, Streams{Stdout: &stdout, Stderr: &diagnostics}); err == nil || !strings.Contains(err.Error(), "HTTP 422") {
 			t.Fatalf("corrupt restore error = %v", err)
 		}
 		empty, err := destination.ExportNamespace(ctx)
 		if err != nil || len(empty.Heads) != 0 || len(empty.Revisions) != 0 {
 			t.Fatalf("corrupt restore changed destination: %v", err)
 		}
-		if err := Run(ctx, []string{"restore", "--from", path}, os.Getenv, &stdout, logger); err != nil {
+		if err := Run(ctx, []string{"restore", "--from", path}, os.Getenv, Streams{Stdout: &stdout, Stderr: &diagnostics}); err != nil {
 			t.Fatal(err)
 		}
 		if stdout.Len() != 0 {
@@ -113,11 +113,11 @@ func TestArchiveRoundTrip(t *testing.T) {
 		if _, err := repo.Version(ctx, "checkout", 1); !errors.Is(err, store.ErrMissing) {
 			t.Fatalf("pruned revision became visible: %v", err)
 		}
-		if err := Run(ctx, []string{"restore", "--from", path}, os.Getenv, io.Discard, logger); err == nil || !strings.Contains(err.Error(), "HTTP 409") {
+		if err := Run(ctx, []string{"restore", "--from", path}, os.Getenv, Streams{Stdout: io.Discard, Stderr: &diagnostics}); err == nil || !strings.Contains(err.Error(), "HTTP 409") {
 			t.Fatalf("populated restore error = %v", err)
 		}
 		rebuiltPath := filepath.Join(t.TempDir(), "rebuilt.tar")
-		if err := Run(ctx, []string{"backup", "--out", rebuiltPath}, os.Getenv, &stdout, logger); err != nil {
+		if err := Run(ctx, []string{"backup", "--out", rebuiltPath}, os.Getenv, Streams{Stdout: &stdout, Stderr: &diagnostics}); err != nil {
 			t.Fatal(err)
 		}
 		rebuilt, err := os.ReadFile(rebuiltPath)

@@ -5,8 +5,8 @@
 package server
 
 import (
+	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,188 +14,241 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
-	"strings"
+	"slices"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
 	"github.com/brambrist/ucs"
 	"github.com/brambrist/ucs/embedded"
 	"github.com/brambrist/ucs/internal/admin"
 	"github.com/brambrist/ucs/internal/store"
 	"github.com/brambrist/ucs/internal/store/driver"
-
-	"go.mongodb.org/mongo-driver/v2/mongo"
-	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
+
+// Timeouts of the listener and of the storage lifecycle. Every write route
+// extends its own deadline, so WriteTimeout only has to cover a read plus the
+// margin of writing its response.
+const (
+	readHeaderTimeout = 5 * time.Second
+	readTimeout       = 10 * time.Second
+	writeMargin       = 5 * time.Second
+	idleTimeout       = 60 * time.Second
+	setupTimeout      = 10 * time.Second
+	shutdownTimeout   = 5 * time.Second
+	disconnectTimeout = 5 * time.Second
+	publishTimeout    = 5 * time.Second
+)
+
+// usage summarizes the ucsd commands; each command's flags are listed by
+// "ucsd COMMAND --help".
+const usage = `Usage:
+  ucsd server [flags]     serve configurations over HTTP
+  ucsd agent [flags]      run the loopback or file agent
+  ucsd storage [flags]    maintain MongoDB storage
+
+Run "ucsd COMMAND --help" for the flags of a command.
+`
 
 // Run dispatches the ucsd command line and blocks until the command finishes
 // or ctx is canceled. args excludes the program name, getenv resolves the
-// process environment, stderr receives flag usage, and logger receives
-// diagnostics. Run returns nil when a command prints help or completes, and an
-// error for every failure; the caller decides the exit code.
-func Run(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer, logger *slog.Logger) error {
-	if len(args) > 0 && args[0] == "agent" {
-		return runAgent(ctx, args[1:], getenv, stderr, logger)
+// process environment, stdout receives usage, stderr receives flag errors and
+// their usage, and logger receives diagnostics. Run returns nil when a command
+// prints help or completes, and an error for every failure; the caller decides
+// the exit code.
+func Run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, logger *slog.Logger) error {
+	if len(args) == 0 || (len(args) == 1 && slices.Contains([]string{"help", "--help", "-h"}, args[0])) {
+		_, err := io.WriteString(stdout, usage)
+		return err
 	}
-	if len(args) > 0 && args[0] == "storage" {
-		return runStorage(ctx, args[1:], getenv, stderr, logger)
+	rest := args[1:]
+	var err error
+	switch args[0] {
+	case "agent":
+		err = runAgent(ctx, rest, getenv, stdout, stderr, logger)
+	case "storage":
+		err = runStorage(ctx, rest, getenv, stdout, stderr, logger)
+	case "server":
+		err = runServer(ctx, rest, getenv, stdout, stderr, logger)
+	default:
+		return fmt.Errorf("unknown command %q; see ucsd --help", args[0])
 	}
-	if len(args) == 0 || args[0] != "server" {
-		return errors.New("usage: ucsd server|agent|storage [flags]")
+	if errors.Is(err, errHelp) {
+		return nil
 	}
-	return runServer(ctx, args[1:], getenv, stderr, logger)
+	return err
 }
 
-func runServer(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer, logger *slog.Logger) error {
-	flags := flag.NewFlagSet("server", flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	address := flags.String("listen", "127.0.0.1:8080", "HTTP listen address")
-	database := flags.String("database", "ucs", "MongoDB database")
-	cert := flags.String("tls-cert", "", "TLS certificate file")
-	key := flags.String("tls-key", "", "TLS key file")
-	adminApp := flags.String("admin-application", "", "application the source administrator can access")
-	adminGrants := flags.String("admin-override-grants", "", "JSON file of exact override grants for the configured operator")
-	adminActor := flags.String("admin-actor", "", "source administrator identity recorded in revisions")
-	retention := flags.Int64("retention", 20, "number of revisions retained per application on publication")
-	var scope ucs.Selector
-	readSelectors := flags.String("read-selectors", "", "JSON file of exact selectors allowed by UCS_READ_TOKEN")
-	flags.StringVar(&scope.Application, "application", "", "application allowed by UCS_READ_TOKEN")
-	flags.StringVar(&scope.DC, "dc", "", "data center allowed by UCS_READ_TOKEN")
-	flags.StringVar(&scope.Zone, "zone", "", "zone allowed by UCS_READ_TOKEN")
-	flags.StringVar(&scope.Host, "host", "", "host allowed by UCS_READ_TOKEN")
-	policy := ucs.DefaultReadPolicy()
-	flags.DurationVar(&policy.Timeout, "read-timeout", policy.Timeout, "total read deadline")
-	flags.DurationVar(&policy.AttemptTimeout, "read-attempt-timeout", policy.AttemptTimeout, "deadline per read attempt")
-	flags.IntVar(&policy.MaxAttempts, "read-max-attempts", policy.MaxAttempts, "maximum attempts per read")
-	if err := flags.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
+// errHelp reports that a help request was answered with usage and that the
+// command has nothing else to do.
+var errHelp = errors.New("help requested")
+
+// newFlags creates the flag set of one ucsd command. Its usage text starts
+// with the command's synopsis, so that --help documents the command line and
+// not only the flags.
+func newFlags(command, synopsis string) *flag.FlagSet {
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	flags.Usage = func() {
+		_, _ = fmt.Fprintf(flags.Output(), "Usage of ucsd %s:\n\n%s\nFlags:\n", command, synopsis)
+		flags.PrintDefaults()
 	}
-	if flags.NArg() != 0 {
-		return errors.New("unexpected server arguments")
-	}
-	token, uri := getenv("UCS_READ_TOKEN"), getenv("UCS_MONGO_URI")
-	allToken := getenv("UCS_READ_ALL_TOKEN")
-	if token == "" && allToken == "" {
-		return errors.New("set UCS_READ_ALL_TOKEN for all selectors or UCS_READ_TOKEN for scoped access")
-	}
-	if uri == "" || *database == "" {
-		return errors.New("set UCS_MONGO_URI and specify a database")
-	}
-	var scopes map[ucs.Selector]struct{}
-	switch {
-	case allToken != "":
-		if token != "" || *readSelectors != "" || scope != (ucs.Selector{}) {
-			return errors.New("UCS_READ_ALL_TOKEN cannot be combined with UCS_READ_TOKEN or selector flags")
+	return flags
+}
+
+// parseFlags parses args with flags and routes what the flag package prints:
+// help to stdout, and an error together with its usage to stderr. A help
+// request returns errHelp after printing, so the command stops there; any
+// other error is returned unwrapped.
+func parseFlags(flags *flag.FlagSet, args []string, stdout, stderr io.Writer) error {
+	var output bytes.Buffer
+	flags.SetOutput(&output)
+	err := flags.Parse(args)
+	if errors.Is(err, flag.ErrHelp) {
+		if _, err = output.WriteTo(stdout); err != nil {
+			return fmt.Errorf("print usage: %w", err)
 		}
-		token = allToken
-	case *readSelectors != "":
-		if scope != (ucs.Selector{}) {
-			return errors.New("read-selectors cannot be combined with application, dc, zone or host")
-		}
-		var err error
-		scopes, err = readSelectorGrants(*readSelectors)
-		if err != nil {
-			return err
-		}
-	default:
-		if scope == (ucs.Selector{}) {
-			return errors.New("UCS_READ_TOKEN requires --application or --read-selectors; use UCS_READ_ALL_TOKEN for all selectors")
-		}
-		if err := scope.Validate(); err != nil {
-			return err
-		}
-		scopes = map[ucs.Selector]struct{}{scope: {}}
+		return errHelp
 	}
-	adminToken := getenv("UCS_ADMIN_TOKEN")
-	if adminToken != "" || *adminApp != "" || *adminActor != "" || *adminGrants != "" {
-		if adminToken == "" || adminToken == token || strings.ContainsAny(adminToken, " \t\r\n") ||
-			*adminApp == "" || strings.Contains(*adminApp, "/") || *adminApp == "." || *adminApp == ".." ||
-			strings.TrimSpace(*adminActor) == "" || *retention < 1 {
-			return errors.New("source administration requires a distinct UCS_ADMIN_TOKEN, an application, an actor and positive retention")
-		}
+	if _, writeErr := output.WriteTo(stderr); writeErr != nil {
+		return errors.Join(err, writeErr)
 	}
-	backupToken, restoreToken := getenv("UCS_BACKUP_TOKEN"), getenv("UCS_RESTORE_TOKEN")
-	for _, archiveToken := range []string{backupToken, restoreToken} {
-		if archiveToken != "" && (archiveToken == token || archiveToken == adminToken || strings.ContainsAny(archiveToken, " \t\r\n")) {
-			return errors.New("archive operator credentials must be distinct from workload and source credentials")
-		}
-	}
-	if backupToken != "" && backupToken == restoreToken {
-		return errors.New("backup and restore require distinct operator credentials")
-	}
-	var grants []admin.OverrideGrant
-	if *adminGrants != "" {
-		var err error
-		grants, err = readOverrideGrants(*adminGrants)
-		if err != nil {
-			return err
-		}
-	}
-	host, _, err := net.SplitHostPort(*address)
+	return err
+}
+
+func runServer(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, logger *slog.Logger) error {
+	return startServer(ctx, args, getenv, stdout, stderr, logger, serverDeps{
+		connect: func(uri, database string) (storageBackend, error) { return connectStorage(uri, database) },
+		warm:    warmReader,
+	})
+}
+
+// storageBackend is the connected MongoDB storage a server runs on: its
+// setup, the revision repository, the namespace archive and the database the
+// read cache is warmed from.
+type storageBackend interface {
+	store.Transactions
+	admin.ArchiveStore
+	Setup(ctx context.Context) error
+	Database() *mongo.Database
+	Disconnect(ctx context.Context) error
+}
+
+// serverReader is the read cache behind the read route.
+type serverReader interface {
+	ucs.Reader
+	Ready() bool
+	Close()
+}
+
+var (
+	_ storageBackend = (*mongoBackend)(nil)
+	_ serverReader   = (*embedded.Reader)(nil)
+)
+
+// serverDeps are the MongoDB entry points of the server. Production code
+// passes the real ones; tests substitute fakes to prove that validation runs
+// before anything connects, and to exercise the startup failures without a
+// replica set.
+type serverDeps struct {
+	// connect opens the client and binds the storage to the database.
+	connect func(uri, database string) (storageBackend, error)
+	// warm opens the read cache over the database and warms it before returning.
+	warm func(ctx context.Context, db *mongo.Database, opts embedded.Options) (serverReader, error)
+}
+
+// startServer validates the command line, then connects MongoDB, opens the
+// read cache, assembles the handler and serves until ctx ends. Nothing is
+// contacted before parseServerConfig has accepted every flag and credential.
+func startServer(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, logger *slog.Logger, deps serverDeps) error {
+	config, err := parseServerConfig(args, getenv, stdout, stderr)
 	if err != nil {
 		return err
 	}
-	if (*cert == "") != (*key == "") {
-		return errors.New("both TLS certificate and key are required")
-	}
-	if *cert == "" && !net.ParseIP(host).IsLoopback() {
-		return errors.New("TLS required outside a numeric loopback address")
-	}
-	client, err := mongo.Connect(options.Client().ApplyURI(uri).SetRetryReads(false))
+	storage, err := deps.connect(config.uri, config.database)
 	if err != nil {
-		return errors.New("could not configure MongoDB client")
+		return fmt.Errorf("initialize MongoDB client: %w", err)
 	}
-	defer func() {
-		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = client.Disconnect(shutdown)
-	}()
-	db := client.Database(*database)
-	adapter := driver.New(db)
-	if adminToken != "" || restoreToken != "" {
-		setup, cancel := context.WithTimeout(ctx, 10*time.Second)
-		err := adapter.Setup(setup)
-		cancel()
-		if err != nil {
-			return fmt.Errorf("initialize MongoDB storage: %w", err)
+	defer disconnect(storage, logger)
+	if config.writes() {
+		if err := setupStorage(ctx, storage); err != nil {
+			return err
 		}
 	}
-	reader, err := embedded.OpenServer(ctx, db, embedded.Options{Policy: policy, Logger: logger})
+	reader, err := deps.warm(ctx, storage.Database(), embedded.Options{Policy: config.policy, Logger: logger})
 	if err != nil {
-		return errors.New("MongoDB reader warmup failed")
+		return fmt.Errorf("open MongoDB reader: %w", err)
 	}
 	defer reader.Close()
-	handler := readHandlerWithScopes(reader, scopes, token)
-	if adminToken != "" || backupToken != "" || restoreToken != "" {
-		mux := http.NewServeMux()
-		if adminToken != "" {
-			repo, err := store.NewRepository(adapter, *retention, 5*time.Second)
-			if err != nil {
-				return err
-			}
-			admin.RegisterSourceRoutes(mux, repo, *adminApp, *adminActor, adminToken, grants)
-		}
-		admin.RegisterArchiveRoutes(mux, adapter, backupToken, restoreToken)
-		mux.Handle("/", handler)
-		handler = mux
+	handler, err := config.handler(storage, reader)
+	if err != nil {
+		return err
 	}
-	return serve(ctx, *address, *cert, *key, handler, policy.Timeout, logger)
+	return serve(ctx, config.address, config.certFile, config.keyFile, handler, config.policy.Timeout, logger)
 }
 
+// connectStorage opens the MongoDB client, without contacting it, and binds
+// the storage adapter to the database.
+func connectStorage(uri, database string) (*mongoBackend, error) {
+	client, err := mongo.Connect(options.Client().ApplyURI(uri).SetRetryReads(false))
+	if err != nil {
+		return nil, err
+	}
+	db := client.Database(database)
+	return &mongoBackend{client: client, db: db, Adapter: driver.New(db)}, nil
+}
+
+// mongoBackend is storageBackend over one MongoDB client.
+type mongoBackend struct {
+	client *mongo.Client
+	db     *mongo.Database
+	*driver.Adapter
+}
+
+func (b *mongoBackend) Database() *mongo.Database { return b.db }
+
+func (b *mongoBackend) Disconnect(ctx context.Context) error { return b.client.Disconnect(ctx) }
+
+// warmReader opens and warms the server-side read cache.
+func warmReader(ctx context.Context, db *mongo.Database, opts embedded.Options) (serverReader, error) {
+	return embedded.OpenServer(ctx, db, opts)
+}
+
+// setupStorage creates the collections and indexes the storage needs. It
+// needs privileges a read-only client does not have, so it runs only for a
+// server that writes.
+func setupStorage(ctx context.Context, storage storageBackend) error {
+	setup, cancel := context.WithTimeout(ctx, setupTimeout)
+	defer cancel()
+	if err := storage.Setup(setup); err != nil {
+		return fmt.Errorf("initialize MongoDB storage: %w", err)
+	}
+	return nil
+}
+
+// disconnect releases the MongoDB client, logging a failure that would
+// otherwise be lost on the way out.
+func disconnect(storage storageBackend, logger *slog.Logger) {
+	shutdown, cancel := context.WithTimeout(context.Background(), disconnectTimeout)
+	defer cancel()
+	if err := storage.Disconnect(shutdown); err != nil {
+		logger.Error("disconnect MongoDB client", "error", err)
+	}
+}
+
+// serve listens on address and serves handler until ctx ends, then drains the
+// connections within a bounded shutdown. A TLS certificate and key enable TLS.
 func serve(ctx context.Context, address, cert, key string, handler http.Handler, timeout time.Duration, logger *slog.Logger) error {
 	var listen net.ListenConfig
 	listener, err := listen.Listen(ctx, "tcp", address)
 	if err != nil {
-		return err
+		return fmt.Errorf("listen on %s: %w", address, err)
 	}
 	defer func() { _ = listener.Close() }()
 	server := &http.Server{
-		Handler:           handler,
-		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
-		WriteTimeout: timeout + 5*time.Second, IdleTimeout: 60 * time.Second,
+		Handler: handler, ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelError),
+		ReadHeaderTimeout: readHeaderTimeout, ReadTimeout: readTimeout,
+		WriteTimeout: timeout + writeMargin, IdleTimeout: idleTimeout,
 	}
 	finished := make(chan error, 1)
 	go func() {
@@ -210,34 +263,14 @@ func serve(ctx context.Context, address, cert, key string, handler http.Handler,
 	case err := <-finished:
 		return fmt.Errorf("serve UCS: %w", err)
 	case <-ctx.Done():
-		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		shutdown, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
 		// Shutdown drains the listeners and idle connections; Close only forces
 		// out any connection that is still active when the shutdown times out.
 		defer func() { _ = server.Close() }()
-		return server.Shutdown(shutdown)
-	}
-}
-
-func readOverrideGrants(path string) ([]admin.OverrideGrant, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = file.Close() }()
-	decoder := json.NewDecoder(file)
-	decoder.DisallowUnknownFields()
-	var grants []admin.OverrideGrant
-	if err := decoder.Decode(&grants); err != nil || grants == nil {
-		return nil, errors.New("override grants must be a JSON array")
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		return nil, errors.New("unexpected data after override grants")
-	}
-	for _, grant := range grants {
-		if (grant.Class != "business" && grant.Class != "system") || (grant.Host != "" && grant.Zone == "") {
-			return nil, errors.New("override grants require a valid class and a zone for host grants")
+		if err := server.Shutdown(shutdown); err != nil {
+			return fmt.Errorf("shutdown UCS listener: %w", err)
 		}
+		return nil
 	}
-	return grants, nil
 }

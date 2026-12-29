@@ -1,235 +1,261 @@
 package admin
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
-	"net/url"
-	"slices"
 	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/brambrist/ucs"
 	"github.com/brambrist/ucs/internal/store"
 	"github.com/brambrist/ucs/source"
 )
 
-// OverrideGrant authorizes one class at one exact locality.
-type OverrideGrant struct {
-	Class string `json:"class"`
-	DC    string `json:"dc,omitempty"`
-	Zone  string `json:"zone,omitempty"`
-	Host  string `json:"host,omitempty"`
+// writeDeadline bounds one administration write or archive request: reading
+// the body, the YAML work and the MongoDB transaction. The server's
+// WriteTimeout is sized for reads, so without this extension a publication
+// that took longer than a read would be reported as failed after it committed.
+const writeDeadline = time.Minute
+
+// maxValidationBytes bounds the validation text returned to a client, so that
+// a message quoting a long key stays a short response.
+const maxValidationBytes = 512
+
+// applicationBase is the path of the application collection; every source
+// route extends it.
+const applicationBase = "/admin/v1/applications"
+
+// SourceStore is the revision storage the source routes use: the current
+// revision and the retained versions of an application, and validated
+// publication. *store.Repository satisfies it.
+type SourceStore interface {
+	Current(ctx context.Context, app string) (store.Revision, error)
+	Version(ctx context.Context, app string, number int64) (store.Revision, error)
+	ListVersions(ctx context.Context, app string) ([]store.RevisionMetadata, error)
+	Publish(ctx context.Context, mutation store.Mutation) (int64, error)
 }
 
-// RegisterSourceRoutes authenticates one operator for one application.
-// Nil grants permit full-source operations. A non-nil grant list permits only
-// revision metadata and override patches. An empty list denies all edits.
-func RegisterSourceRoutes(mux *http.ServeMux, repo *store.Repository, application, actor, token string, grants []OverrideGrant) {
-	expected := sha256.Sum256([]byte("Bearer " + token))
-	authorize := func(collection, allowScoped bool, handle http.HandlerFunc) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Cache-Control", "private, no-store")
-			actual := sha256.Sum256([]byte(r.Header.Get("Authorization")))
-			if token == "" || subtle.ConstantTimeCompare(actual[:], expected[:]) != 1 {
-				w.Header().Set("WWW-Authenticate", "Bearer")
-				http.Error(w, "authentication required", http.StatusUnauthorized)
-				return
-			}
-			if (!collection && r.PathValue("app") != application) || (grants != nil && !allowScoped) {
-				http.Error(w, "operation outside credential scope", http.StatusForbidden)
-				return
-			}
-			handle(w, r)
-		}
-	}
-	registerLocalRoutes(mux, repo, application, actor, grants, authorize)
-	mux.HandleFunc("POST /admin/v1/applications", authorize(true, false, func(w http.ResponseWriter, r *http.Request) {
-		tags := r.Header.Values("If-None-Match")
-		if len(tags) == 0 {
-			http.Error(w, "If-None-Match is required", http.StatusPreconditionRequired)
-			return
-		}
-		if len(tags) != 1 || tags[0] != "*" {
-			http.Error(w, "expected If-None-Match: *", http.StatusPreconditionFailed)
-			return
-		}
-		body, ok := readSourceBody(w, r)
-		if !ok {
-			return
-		}
-		parsed, err := source.Parse(body, 0)
-		if err != nil {
-			http.Error(w, "invalid source", http.StatusUnprocessableEntity)
-			return
-		}
-		if parsed.Application() != application {
-			http.Error(w, "application outside credential scope", http.StatusForbidden)
-			return
-		}
-		location := "/admin/v1/applications/" + url.PathEscape(application)
-		publish(w, r, repo, store.Mutation{
-			Application: application, Actor: actor, Operation: store.Create, YAML: body,
-		}, http.StatusCreated, location)
-	}))
-	mux.HandleFunc("GET /admin/v1/applications/{app}", authorize(false, false, func(w http.ResponseWriter, r *http.Request) {
-		current, err := repo.Current(r.Context(), application)
-		if writeReadError(w, err) {
-			return
-		}
-		w.Header().Set("ETag", revisionETag(current.Number))
-		w.Header().Set("Content-Type", "application/yaml")
-		_, _ = w.Write(current.YAML)
-	}))
-	mux.HandleFunc("HEAD /admin/v1/applications/{app}", authorize(false, true, func(w http.ResponseWriter, r *http.Request) {
-		current, err := repo.Current(r.Context(), application)
-		if writeReadError(w, err) {
-			return
-		}
-		w.Header().Set("ETag", revisionETag(current.Number))
-		w.Header().Set("Content-Type", "application/yaml")
-		w.WriteHeader(http.StatusOK)
-	}))
-	write := func(w http.ResponseWriter, r *http.Request) {
-		revision := readIfMatch(w, r)
-		if revision == 0 {
-			return
-		}
-		body, ok := readSourceBody(w, r)
-		if !ok {
-			return
-		}
-		if r.Method == http.MethodPatch {
-			current, err := repo.Current(r.Context(), application)
-			if errors.Is(err, store.ErrMissing) || (err == nil && current.Number != revision) {
-				http.Error(w, "revision precondition failed", http.StatusPreconditionFailed)
-				return
-			}
-			if err != nil {
-				http.Error(w, "source unavailable", http.StatusServiceUnavailable)
-				return
-			}
-			body, err = source.PatchOverrides(current.YAML, body, func(selector ucs.Selector, class string) bool {
-				return grants == nil || slices.Contains(grants, OverrideGrant{Class: class, DC: selector.DC, Zone: selector.Zone, Host: selector.Host})
-			})
-			if errors.Is(err, source.ErrPatchDenied) {
-				http.Error(w, "patch outside credential scope", http.StatusForbidden)
-				return
-			}
-			if err != nil {
-				http.Error(w, "invalid override patch", http.StatusUnprocessableEntity)
-				return
-			}
-			if body == nil {
-				w.Header().Set("ETag", revisionETag(revision))
-				w.WriteHeader(http.StatusNoContent)
-				return
-			}
-		}
-
-		parsed, err := source.Parse(body, 0)
-		if err != nil || parsed.Application() != application {
-			http.Error(w, "invalid source for application", http.StatusUnprocessableEntity)
-			return
-		}
-		publish(w, r, repo, store.Mutation{
-			Application: application, Actor: actor, Operation: store.Update, Expected: revision, YAML: body,
-		}, http.StatusNoContent, "")
-	}
-	mux.HandleFunc("PUT /admin/v1/applications/{app}", authorize(false, false, write))
-	mux.HandleFunc("PATCH /admin/v1/applications/{app}", authorize(false, true, write))
-	mux.HandleFunc("POST /admin/v1/applications/{app}/rollback/{revision}", authorize(false, false, func(w http.ResponseWriter, r *http.Request) {
-		current := readIfMatch(w, r)
-		if current == 0 {
-			return
-		}
-		raw := r.PathValue("revision")
-		target, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || target <= 0 || raw != strconv.FormatInt(target, 10) {
-			http.Error(w, "invalid target revision", http.StatusBadRequest)
-			return
-		}
-		publish(w, r, repo, store.Mutation{
-			Application: application, Actor: actor, Operation: store.Rollback, Expected: current, Target: target,
-		}, http.StatusNoContent, "")
-	}))
-	mux.HandleFunc("DELETE /admin/v1/applications/{app}", authorize(false, false, func(w http.ResponseWriter, r *http.Request) {
-		revision := readIfMatch(w, r)
-		if revision == 0 {
-			return
-		}
-		publish(w, r, repo, store.Mutation{
-			Application: application, Actor: actor, Operation: store.Delete, Expected: revision,
-		}, http.StatusNoContent, "")
-	}))
-	mux.HandleFunc("GET /admin/v1/applications/{app}/versions", authorize(false, false, func(w http.ResponseWriter, r *http.Request) {
-		versions, err := repo.ListVersions(r.Context(), application)
-		if writeReadError(w, err) {
-			return
-		}
-		writeJSON(w, struct {
-			Versions []store.RevisionMetadata `json:"versions"`
-		}{Versions: versions})
-	}))
-	mux.HandleFunc("GET /admin/v1/applications/{app}/versions/{revision}", authorize(false, false, func(w http.ResponseWriter, r *http.Request) {
-		raw := r.PathValue("revision")
-		number, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || number <= 0 || raw != strconv.FormatInt(number, 10) {
-			http.Error(w, "invalid revision", http.StatusBadRequest)
-			return
-		}
-		version, err := repo.Version(r.Context(), application, number)
-		if writeReadError(w, err) {
-			return
-		}
-		w.Header().Set("ETag", revisionETag(version.Number))
-		if version.Deleted {
-			writeJSON(w, version.Metadata())
-			return
-		}
-		w.Header().Set("Content-Type", "application/yaml")
-		_, _ = w.Write(version.YAML)
-	}))
+// SourceOptions configures the source routes of one operator credential. The
+// zero value is safe: an empty Token never authenticates.
+type SourceOptions struct {
+	// Repo stores the application's revisions.
+	Repo SourceStore
+	// Application is the only application the routes serve.
+	Application string
+	// Actor is recorded as the author of every publication.
+	Actor string
+	// Token is the bearer credential the operator presents.
+	Token string
+	// FullSource permits every operation, including replacing the source,
+	// deleting the application and reading its history.
+	FullSource bool
+	// Grants lists the override edits a scoped operator may make, one class at
+	// one exact locality. An empty list denies every edit and leaves only
+	// revision metadata and override patches reachable. It does not apply
+	// when FullSource is set.
+	Grants []OverrideGrant
+	// Logger receives the cause of failures that the client only sees as a
+	// fixed text. Nil discards it.
+	Logger *slog.Logger
 }
 
-func publish(w http.ResponseWriter, r *http.Request, repo *store.Repository, mutation store.Mutation, status int, location string) {
-	next, err := repo.Publish(r.Context(), mutation)
+// RegisterSourceRoutes authenticates one operator for one application and
+// registers the source, history, rollback and local-configuration routes under
+// /admin/v1/applications. FullSource permits every operation; otherwise Grants
+// authorizes individual override edits and an empty list denies all edits.
+func RegisterSourceRoutes(mux *http.ServeMux, opts SourceOptions) {
+	(&sourceRoutes{opts: opts, credential: newCredential(opts.Token)}).register(mux)
+}
+
+// sourceRoutes is one operator's view of one application's source.
+type sourceRoutes struct {
+	opts       SourceOptions
+	credential credential
+}
+
+// register registers the source, history, rollback and deletion routes.
+func (s *sourceRoutes) register(mux *http.ServeMux) {
+	const item = applicationBase + "/{app}"
+	mux.HandleFunc("POST "+applicationBase, s.handleWrite(false, s.create))
+	mux.HandleFunc("GET "+item, s.handleRead(false, s.get))
+	mux.HandleFunc("HEAD "+item, s.handleRead(true, s.head))
+	mux.HandleFunc("PUT "+item, s.handleWrite(false, s.replace))
+	mux.HandleFunc("PATCH "+item, s.handleWrite(true, s.replace))
+	mux.HandleFunc("POST "+item+"/rollback/{revision}", s.handleWrite(false, s.rollback))
+	mux.HandleFunc("DELETE "+item, s.handleWrite(false, s.remove))
+	mux.HandleFunc("GET "+item+"/versions", s.handleRead(false, s.listVersions))
+	mux.HandleFunc("GET "+item+"/versions/{revision}", s.handleRead(false, s.version))
+	s.registerLocal(mux)
+}
+
+// handleRead wraps a route that only reads with authentication and the scope
+// check.
+func (s *sourceRoutes) handleRead(allowScoped bool, handle http.HandlerFunc) http.HandlerFunc {
+	return s.authorize(allowScoped, handle)
+}
+
+// handleWrite wraps a route that publishes with authentication, the scope
+// check and the extended write deadline.
+func (s *sourceRoutes) handleWrite(allowScoped bool, handle http.HandlerFunc) http.HandlerFunc {
+	return s.authorize(allowScoped, func(w http.ResponseWriter, r *http.Request) {
+		boundedWrite(w, r, s.opts.Logger, handle)
+	})
+}
+
+// authorize requires the operator's bearer token and keeps a scoped operator
+// off every route that allowScoped does not mark as reachable for it. A route
+// that names {app} must name the configured application.
+func (s *sourceRoutes) authorize(allowScoped bool, handle http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "private, no-store")
+		if !requireToken(w, r, s.credential) {
+			return
+		}
+		app := r.PathValue("app")
+		if (app != "" && app != s.opts.Application) || (!s.opts.FullSource && !allowScoped) {
+			http.Error(w, "operation outside credential scope", http.StatusForbidden)
+			return
+		}
+		handle(w, r)
+	}
+}
+
+// allows reports whether the operator may change class at the exact locality
+// of selector: a full-source operator always may, a scoped one only under an
+// exact grant.
+func (s *sourceRoutes) allows(selector ucs.Selector, class string) bool {
+	return s.opts.FullSource || permits(s.opts.Grants, selector, OverrideClass(class))
+}
+
+// currentAt reads the current revision. A positive revision is the revision
+// the client saw: a head that has moved on, or an application that is gone,
+// then fails with store.ErrConflict. Zero imposes no precondition.
+func (s *sourceRoutes) currentAt(ctx context.Context, revision int64) (store.Revision, error) {
+	current, err := s.opts.Repo.Current(ctx, s.opts.Application)
+	if revision == 0 {
+		return current, err
+	}
+	if errors.Is(err, store.ErrMissing) || (err == nil && current.Number != revision) {
+		return store.Revision{}, store.ErrConflict
+	}
+	return current, err
+}
+
+// publication is one requested change and the response its confirmed commit
+// gets.
+type publication struct {
+	mutation store.Mutation
+	status   int
+	location string
+}
+
+// publish commits the mutation and answers status with the ETag of the new
+// revision. A failed publication is mapped to its HTTP status.
+func (s *sourceRoutes) publish(w http.ResponseWriter, r *http.Request, p publication) {
+	next, err := s.opts.Repo.Publish(r.Context(), p.mutation)
+	if err != nil {
+		s.writePublishError(w, err)
+		return
+	}
+	if p.location != "" {
+		w.Header().Set("Location", p.location)
+	}
+	w.Header().Set("ETag", revisionETag(next))
+	w.WriteHeader(p.status)
+}
+
+// writePublishError maps a failed publication to its HTTP status. The client
+// can act on a failed precondition, a deleted scope, a tombstone and a
+// validation failure; an unconfirmed commit must be reconciled before any
+// retry; everything else is only logged and reported as unavailable.
+func (s *sourceRoutes) writePublishError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, store.ErrCommitIndeterminate):
+		http.Error(w, indeterminateMessage(err), http.StatusServiceUnavailable)
+	case errors.Is(err, store.ErrConflict):
+		http.Error(w, "revision precondition failed", http.StatusPreconditionFailed)
+	case errors.Is(err, store.ErrScopeDeleted):
+		http.Error(w, "configuration scope is deleted", http.StatusConflict)
+	case errors.Is(err, store.ErrTombstone):
+		http.Error(w, "cannot roll back to a tombstone", http.StatusUnprocessableEntity)
+	case errors.Is(err, store.ErrInvalidStorage):
+		http.Error(w, "configuration cannot be stored as BSON", http.StatusUnprocessableEntity)
+	case errors.Is(err, store.ErrMissing):
+		http.Error(w, "target revision missing", http.StatusNotFound)
+	case errors.Is(err, source.ErrInvalidSource):
+		http.Error(w, clientMessage(err), http.StatusUnprocessableEntity)
+	case err != nil:
+		logError(s.opts.Logger, "publication failed", err)
+		http.Error(w, "publication unavailable", http.StatusServiceUnavailable)
+	}
+}
+
+// indeterminateMessage tells the client that a retry must follow a fresh read
+// of the head, naming the revision that may have been committed when the
+// storage reported it.
+func indeterminateMessage(err error) string {
+	message := "commit outcome unknown; re-read the head before retrying"
+	var commit *store.IndeterminateCommit
+	if errors.As(err, &commit) {
+		message += " (revision " + strconv.FormatInt(commit.Revision, 10) + " may be visible)"
+	}
+	return message
+}
+
+// writeReadError maps a failed storage read to its HTTP status.
+func (s *sourceRoutes) writeReadError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, store.ErrMissing):
+		http.Error(w, "source or revision missing", http.StatusNotFound)
+	case errors.Is(err, store.ErrScopeDeleted):
+		http.Error(w, "configuration scope is deleted", http.StatusConflict)
+	case err != nil:
+		logError(s.opts.Logger, "source read failed", err)
+		http.Error(w, "source unavailable", http.StatusServiceUnavailable)
+	}
+}
+
+// writePreconditionError answers a read made with a revision precondition:
+// 412 when the head no longer has that revision, otherwise the read's status.
+func (s *sourceRoutes) writePreconditionError(w http.ResponseWriter, err error) {
 	if errors.Is(err, store.ErrConflict) {
 		http.Error(w, "revision precondition failed", http.StatusPreconditionFailed)
 		return
 	}
-	if errors.Is(err, store.ErrInvalidStorage) {
-		http.Error(w, "configuration cannot be stored as BSON", http.StatusUnprocessableEntity)
-		return
-	}
-	if errors.Is(err, store.ErrMissing) {
-		http.Error(w, "target revision missing", http.StatusNotFound)
-		return
-	}
-	if errors.Is(err, store.ErrTombstone) {
-		http.Error(w, "cannot roll back to a tombstone", http.StatusUnprocessableEntity)
-		return
-	}
-	if err != nil {
-		http.Error(w, "publication unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	if location != "" {
-		w.Header().Set("Location", location)
-	}
-	w.Header().Set("ETag", revisionETag(next))
-	w.WriteHeader(status)
+	s.writeReadError(w, err)
 }
 
-func writeReadError(w http.ResponseWriter, err error) bool {
-	if errors.Is(err, store.ErrMissing) {
-		http.Error(w, "source or revision missing", http.StatusNotFound)
-	} else if err != nil {
-		http.Error(w, "source unavailable", http.StatusServiceUnavailable)
+// writeRejection reports a request the application refuses with status. A
+// source validation failure carries its message, which names the path and line
+// at fault in the client's own document. Any other failure is logged and
+// reported as fallback, so that no internal error text reaches the client.
+func (s *sourceRoutes) writeRejection(w http.ResponseWriter, err error, status int, fallback string) {
+	if errors.Is(err, source.ErrInvalidSource) {
+		http.Error(w, clientMessage(err), status)
+		return
 	}
-	return err != nil
+	logError(s.opts.Logger, "request rejected", err, "status", status)
+	http.Error(w, fallback, status)
+}
+
+// writeYAML serves body as YAML at revision.
+func (s *sourceRoutes) writeYAML(w http.ResponseWriter, revision int64, body []byte, err error) {
+	if err != nil {
+		s.writeReadError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/yaml")
+	w.Header().Set("ETag", revisionETag(revision))
+	_, _ = w.Write(body)
 }
 
 func writeJSON(w http.ResponseWriter, value any) {
@@ -237,34 +263,101 @@ func writeJSON(w http.ResponseWriter, value any) {
 	_ = json.NewEncoder(w).Encode(value)
 }
 
-func readIfMatch(w http.ResponseWriter, r *http.Request) int64 {
+// credential is the bearer credential of one operator, kept only as the
+// digest of the Authorization header that presents it. The zero value never
+// authenticates.
+type credential struct {
+	digest [sha256.Size]byte
+	set    bool
+}
+
+func newCredential(token string) credential {
+	return credential{digest: sha256.Sum256([]byte("Bearer " + token)), set: token != ""}
+}
+
+// presented reports whether r carries exactly this credential.
+func (c credential) presented(r *http.Request) bool {
+	actual := sha256.Sum256([]byte(r.Header.Get("Authorization")))
+	return c.set && subtle.ConstantTimeCompare(actual[:], c.digest[:]) == 1
+}
+
+// requireToken answers 401 unless r presents the credential.
+func requireToken(w http.ResponseWriter, r *http.Request, c credential) bool {
+	if c.presented(r) {
+		return true
+	}
+	w.Header().Set("WWW-Authenticate", "Bearer")
+	http.Error(w, "authentication required", http.StatusUnauthorized)
+	return false
+}
+
+// boundedWrite runs handle, a write, under one deadline of writeDeadline from
+// now: it moves the connection's read and write deadlines to it and ends the
+// request context at the same instant. A connection that cannot extend its
+// deadlines is not an error; the request context carries the bound regardless.
+func boundedWrite(w http.ResponseWriter, r *http.Request, logger *slog.Logger, handle http.HandlerFunc) {
+	deadline := time.Now().Add(writeDeadline)
+	controller := http.NewResponseController(w)
+	var failures []error
+	for _, extend := range []func(time.Time) error{controller.SetReadDeadline, controller.SetWriteDeadline} {
+		if err := extend(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			failures = append(failures, err)
+		}
+	}
+	if err := errors.Join(failures...); err != nil {
+		logError(logger, "could not extend the request deadlines", err)
+	}
+	ctx, cancel := context.WithDeadline(r.Context(), deadline)
+	defer cancel()
+	handle(w, r.WithContext(ctx))
+}
+
+// logError records the cause of a failure that the client only sees as a
+// fixed text. A nil logger discards it.
+func logError(logger *slog.Logger, message string, err error, attributes ...any) {
+	if logger != nil {
+		logger.Error(message, append(attributes, "error", err)...)
+	}
+}
+
+// clientMessage renders a source validation failure for the client: its
+// message with whitespace collapsed, cut to maxValidationBytes.
+func clientMessage(err error) string {
+	text := strings.Join(strings.Fields(err.Error()), " ")
+	if len(text) <= maxValidationBytes {
+		return text
+	}
+	end := maxValidationBytes
+	for !utf8.RuneStart(text[end]) {
+		end--
+	}
+	return text[:end]
+}
+
+// readIfMatch parses the revision named by the If-Match ETag. It answers 428
+// when the header is absent and 412 when it is not exactly one revision ETag;
+// ok is false once it has answered the request.
+func readIfMatch(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	tags := r.Header.Values("If-Match")
 	if len(tags) == 0 {
 		http.Error(w, "If-Match is required", http.StatusPreconditionRequired)
-		return 0
+		return 0, false
 	}
-	if len(tags) != 1 {
-		http.Error(w, "expected one revision ETag", http.StatusPreconditionFailed)
-		return 0
-	}
-	tag := tags[0]
-	var revision int64
-	if len(tag) >= len(`"r1"`) {
-		revision, _ = strconv.ParseInt(tag[2:len(tag)-1], 10, 64)
-	}
-	if revision <= 0 || tag != revisionETag(revision) {
+	revision, ok := parseRevisionETag(tags[0])
+	if len(tags) != 1 || !ok {
 		http.Error(w, "expected a revision ETag", http.StatusPreconditionFailed)
-		return 0
+		return 0, false
 	}
-	return revision
+	return revision, true
 }
 
+// readSourceBody reads the request body, which must not exceed the source size
+// limit. It answers 413 or 400 itself; ok is false once it has.
 func readSourceBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, source.MaxSourceBytes))
 	if err != nil {
-		var limit *http.MaxBytesError
-		if errors.As(err, &limit) {
-			http.Error(w, "source exceeds 16 MiB", http.StatusRequestEntityTooLarge)
+		if tooLarge(err) {
+			http.Error(w, fmt.Sprintf("source exceeds %d MiB", source.MaxSourceBytes>>20), http.StatusRequestEntityTooLarge)
 		} else {
 			http.Error(w, "could not read source", http.StatusBadRequest)
 		}
@@ -273,6 +366,28 @@ func readSourceBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	return body, true
 }
 
+// tooLarge reports whether err is the read limit of http.MaxBytesReader.
+func tooLarge(err error) bool {
+	var limit *http.MaxBytesError
+	return errors.As(err, &limit)
+}
+
+// parseRevision parses the canonical decimal of a positive revision number.
+func parseRevision(raw string) (int64, bool) {
+	revision, err := strconv.ParseInt(raw, 10, 64)
+	return revision, err == nil && revision > 0 && raw == strconv.FormatInt(revision, 10)
+}
+
+// revisionETag is the ETag of a revision.
 func revisionETag(revision int64) string {
 	return `"r` + strconv.FormatInt(revision, 10) + `"`
+}
+
+// parseRevisionETag parses the revision of an ETag that revisionETag rendered.
+func parseRevisionETag(tag string) (int64, bool) {
+	if len(tag) < len(`"r1"`) || tag[0] != '"' || tag[len(tag)-1] != '"' {
+		return 0, false
+	}
+	revision, err := strconv.ParseInt(tag[2:len(tag)-1], 10, 64)
+	return revision, err == nil && revision > 0 && tag == revisionETag(revision)
 }

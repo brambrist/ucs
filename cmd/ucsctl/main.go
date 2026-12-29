@@ -5,21 +5,22 @@ package main
 
 import (
 	"context"
-	"log/slog"
+	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
 
 	"github.com/brambrist/ucs/internal/cli"
-	"github.com/brambrist/ucs/internal/logging"
 )
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	logger := logging.New(os.Stderr, "ucsctl", slog.LevelInfo)
-	if err := cli.Run(ctx, os.Args[1:], os.Getenv, os.Stdout, logger); err != nil {
-		logger.Error("command failed", "error", err)
+	err := cli.Run(ctx, os.Args[1:], os.Getenv, cli.Streams{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr})
+	if err != nil {
+		// Nothing can be done about a failed write to stderr: the exit code
+		// still reports the failure.
+		_, _ = fmt.Fprintln(os.Stderr, "ucsctl:", err)
 		os.Exit(1)
 	}
 }

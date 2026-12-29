@@ -4,35 +4,31 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
-	"log/slog"
 	"mime"
 	"net/http"
-	"net/url"
 	"os"
-	"time"
 
 	"github.com/brambrist/ucs/internal/archive"
 	"github.com/brambrist/ucs/internal/store"
 )
 
-func runArchive(ctx context.Context, command string, args []string, getenv func(string) string, stdout io.Writer, logger *slog.Logger) error {
-	flags := flag.NewFlagSet(command, flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	backup := command == "backup"
+// archive runs ucsctl backup or ucsctl restore, whichever is the command.
+func (c *command) archive(ctx context.Context, args []string) error {
+	backup := c.name == "backup"
+	flags := c.flags()
 	var path *string
 	if backup {
-		path = flags.String("out", "-", "backup file or stdout")
+		path = flags.String("out", "-", "backup file, or - for stdout")
 	} else {
-		path = flags.String("from", "", "archive file to restore")
+		path = flags.String("from", "", "archive file to restore, or - for stdin")
 	}
-	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
-		_, err := io.WriteString(stdout, usage)
+	if err := c.parse(flags, args); err != nil {
 		return err
-	} else if err != nil || flags.NArg() != 0 {
-		return errors.New("invalid archive command flags; see ucsctl --help")
+	}
+	if flags.NArg() != 0 {
+		return errors.New("the archive commands take no arguments; see ucsctl --help")
 	}
 	if *path == "" {
 		return errors.New("an archive path is required")
@@ -41,66 +37,88 @@ func runArchive(ctx context.Context, command string, args []string, getenv func(
 	if backup {
 		tokenEnv = "UCS_BACKUP_TOKEN" //nolint:gosec // an environment variable name, not a credential
 	}
-	client, err := newAdminClient(getenv, tokenEnv, time.Minute)
+	client, err := newAdminClient(c.getenv, tokenEnv, archiveRequestTimeout)
 	if err != nil {
 		return err
 	}
-	target := client.base.JoinPath("admin", "v1", url.PathEscape(command))
 	if backup {
-		resp, err := client.request(ctx, http.MethodGet, target, "", "", "", nil)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode != http.StatusOK {
-			return responseError(resp.StatusCode)
-		}
-		contentType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-		if err != nil || contentType != "application/x-tar" {
-			return errors.New("server did not return a UCS archive")
-		}
-		data, err := readArchive(resp.Body)
-		if err != nil {
-			return err
-		}
-		if _, err := archive.Decode(bytes.NewReader(data)); err != nil {
-			return errors.New("server returned an invalid UCS archive")
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := writeDownload(*path, stdout, data); err != nil {
-			return fmt.Errorf("write backup: %w", err)
-		}
-		logger.Info("namespace backup saved")
-		return nil
+		return c.backup(ctx, client, *path)
 	}
+	return c.restore(ctx, client, *path)
+}
 
-	file, err := os.Open(*path)
-	if err != nil {
-		return fmt.Errorf("open restore archive: %w", err)
-	}
-	defer func() { _ = file.Close() }()
-	data, err := readArchive(file)
+// backup saves the namespace archive the server exports to path, or to stdout
+// for "-". The archive is decoded before it is written, so that a truncated or
+// corrupt transfer never replaces a good backup.
+func (c *command) backup(ctx context.Context, client *adminClient, path string) error {
+	resp, err := client.do(ctx, adminRequest{method: http.MethodGet, target: client.resource(c.name)})
 	if err != nil {
 		return err
 	}
-	resp, err := client.request(ctx, http.MethodPost, target, "", "", "application/x-tar", data)
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return client.responseError(resp)
+	}
+	contentType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if err != nil || contentType != "application/x-tar" {
+		return errors.New("server did not return a UCS archive")
+	}
+	data, err := readArchive(resp.Body)
+	if err != nil {
+		return err
+	}
+	if _, err := archive.Decode(bytes.NewReader(data)); err != nil {
+		return fmt.Errorf("server returned an invalid UCS archive: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := writeDownload(path, c.streams.Stdout, data); err != nil {
+		return fmt.Errorf("write backup: %w", err)
+	}
+	c.report("namespace backup saved")
+	return nil
+}
+
+// restore uploads the archive at path, or stdin for "-", to the server, which
+// validates it again before it replaces the namespace.
+func (c *command) restore(ctx context.Context, client *adminClient, path string) error {
+	data, err := readArchiveFrom(path, c.streams.Stdin)
+	if err != nil {
+		return err
+	}
+	resp, err := client.do(ctx, adminRequest{
+		method: http.MethodPost, target: client.resource(c.name), contentType: "application/x-tar", body: data,
+	})
 	if err != nil {
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusNoContent {
-		return responseError(resp.StatusCode)
+		return client.responseError(resp)
 	}
-	logger.Info("namespace restored")
+	c.report("namespace restored")
 	return nil
 }
 
+// readArchiveFrom reads an archive from path, or from stdin for "-".
+func readArchiveFrom(path string, stdin io.Reader) ([]byte, error) {
+	if path == "-" {
+		return readArchive(stdin)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open restore archive: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+	return readArchive(file)
+}
+
+// readArchive reads an archive, refusing one over the archive size limit.
 func readArchive(input io.Reader) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(input, store.MaxArchiveBytes+1))
 	if err != nil {
-		return nil, errors.New("could not read archive")
+		return nil, fmt.Errorf("read archive: %w", err)
 	}
 	if len(data) > store.MaxArchiveBytes {
 		return nil, store.ErrArchiveTooLarge

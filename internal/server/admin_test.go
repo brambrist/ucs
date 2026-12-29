@@ -22,9 +22,13 @@ func testAdministrativeLifecycle(ctx context.Context, t *testing.T, repo *store.
 	const credential = "lifecycle-fixture" //nolint:gosec // a test fixture, not a credential
 	body := bytes.Replace(fixture, []byte("application: checkout"), []byte("application: "+app), 1)
 	operator := http.NewServeMux()
-	admin.RegisterSourceRoutes(operator, repo, app, actor, credential, nil)
+	admin.RegisterSourceRoutes(operator, admin.SourceOptions{
+		Repo: repo, Application: app, Actor: actor, Token: credential, FullSource: true,
+	})
 	scoped := http.NewServeMux()
-	admin.RegisterSourceRoutes(scoped, repo, app, actor, credential, []admin.OverrideGrant{{Class: "business"}})
+	admin.RegisterSourceRoutes(scoped, admin.SourceOptions{
+		Repo: repo, Application: app, Actor: actor, Token: credential, Grants: []admin.OverrideGrant{{Class: admin.ClassBusiness}},
+	})
 	request := func(mux *http.ServeMux, method, path, precondition string, data []byte) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(ctx, method, path, bytes.NewReader(data))
 		req.Header.Set("Authorization", "Bearer "+credential)
