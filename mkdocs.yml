@@ -146,7 +146,12 @@ markdown_extensions:
   - pymdownx.mark
   # pymdownx.smartsymbols is deliberately off: it would turn a bare "--flag"
   # into an en dash. Flags and commands go in backticks anyway.
-  - pymdownx.snippets
+  # Snippets include the Example functions of the Go packages into
+  # docs/reference/go-api.md. Paths are relative to the repository root, where
+  # make docs-build runs; check_paths makes a wrong path fail the strict build
+  # instead of rendering an empty block.
+  - pymdownx.snippets:
+      check_paths: true
   - pymdownx.superfences:
       custom_fences:
         # ```mermaid blocks. The theme renders them itself and, on a page that

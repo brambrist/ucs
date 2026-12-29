@@ -23,7 +23,7 @@ The navigation in `mkdocs.yml` lists every page in this order. A page that exist
 ## Hand-written and generated pages
 
 - Hand-written: every page except the two CLI reference pages.
-- Generated: `reference/cli/ucsd.md` and `reference/cli/ucsctl.md`. A script renders them from the help text of the binaries; they start with a comment that marks them as generated, and the gate configuration excludes them from markdownlint, prettier and Vale. Regenerate them, never edit them.
+- Generated: `reference/cli/ucsd.md` and `reference/cli/ucsctl.md`. The script `scripts/genclidoc` renders them from the help text of the commands; they start with a comment that marks them as generated, and the gate configuration excludes them from markdownlint and Vale. Regenerate them with `make docs-generate`, never edit them.
 - Rendered, not copied: `reference/rest-api.md` is a hand-written page around a Redoc view of `api/openapi.yaml`. The hook `tools/docs/mkdocs_hooks.py` hands the contract to the build under its repository path, so the file has one home and the page always shows the current contract.
 - The toolchain: `tools/docs/requirements.txt` (Python), `tools/docs/package.json` (Node) and `.python-version` (the Python floor). The gate configuration lives at the repository root: `.markdownlint-cli2.yaml`, `.prettierrc`, `.prettierignore`, `.vale.ini`, `lychee.toml` and `.spectral.yaml`.
 
@@ -33,17 +33,19 @@ The navigation in `mkdocs.yml` lists every page in this order. A page that exist
 make docs-install   # once: .venv/, tools/docs/node_modules and the Vale styles
 make docs-serve     # preview on http://127.0.0.1:8000 with live reload
 make docs-format    # prettier and the markdownlint fixes, in place
+make docs-generate  # after a flag or command changes: the CLI reference pages
 make docs-check     # the gate, the same one the CI docs job runs
 ```
 
 `make docs-install` needs `python3` (3.10 or newer, the supported floor; the current pins also run on 3.9, the Python of the macOS Command Line Tools; `PYTHON=` selects another interpreter), Node 22 or newer with npm, and `vale` and `lychee` on `PATH` (`brew install vale lychee`).
 
-`make docs-check` runs four targets and stops at the first failure:
+`make docs-check` runs five targets and stops at the first failure:
 
 1. `docs-lint`: markdownlint-cli2, `prettier --check`, then `vale --minAlertLevel error`.
 2. `docs-link-check`: lychee in offline mode, so local files and `#fragments` are checked and remote links are skipped.
 3. `docs-api-lint`: spectral on `api/openapi.yaml` with `.spectral.yaml`.
-4. `docs-build`: `mkdocs build --strict --clean` into `site/`. Every warning fails the build.
+4. `docs-cli-check`: the CLI reference pages are regenerated into a temporary directory and compared with the committed ones, so a help text that changed without a regeneration fails here.
+5. `docs-build`: `mkdocs build --strict --clean` into `site/`. Every warning fails the build.
 
 The CI `docs` job runs the same two targets on Python 3.10 with Node 22 and on Python 3.15 with Node 26. It starts only when a push or pull request touches a documentation input (the `docs-changes` job holds the list), and a skipped run counts as a pass for a required check.
 

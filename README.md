@@ -1,83 +1,66 @@
 # UCS · Unified Configuration Service
 
-UCS gives each application a versioned YAML configuration selected by application, DC, zone, and host. Go applications can embed a reader. The stand-alone design gives other applications the same resolved values through a localhost REST API or an atomically updated file.
+UCS gives each application one versioned YAML configuration, selected by application, DC, zone, and host. A Go application embeds the reader and resolves its values in process; everything else reads the same resolved values through a loopback REST API or through a file that an agent replaces atomically. Everything is stored in a MongoDB replica set, and every change is one numbered, validated revision.
 
-**Project status.** The Go reader contract, YAML source reader, retry policy, property resolver, startup cache primitives, and structured logger have unit tests. The MongoDB adapter and embedded reader support replica-set transactions and live subscriptions. UCS includes a stand-alone read server, remote Go reader, agent, administration API, and CLI. [Implementation sequence](specs/001-unified-config/tasks.md)
+## Contents
 
-## Run the project checks
+- [How it works](#how-it-works)
+- [Quickstart](#quickstart)
+- [Read from Go](#read-from-go)
+- [Run the project checks](#run-the-project-checks)
+- [Repository guide](#repository-guide)
+- [Documentation](#documentation)
+- [Contributing](#contributing)
 
-From the repository root, with Go 1.26.12 or later, run the following commands. The unit suite runs locally without a MongoDB cluster.
+## How it works
 
-```sh
-go test ./...
-go test -race ./...
-go vet ./...
-```
+1. An application owns one YAML source document: a schema of typed keys with defaults, and overrides per scope. [Source schema](docs/reference/source-schema.md)
+2. An operator publishes the document with `ucsctl`, the command-line client. Each publication is one transaction and one revision, guarded by an ETag so that two editors can't overwrite each other. [Revisions](docs/explanation/revisions.md)
+3. A reader selects a scope, a selector, and UCS overlays the values from the schema defaults through the global overrides down to the host: defaults, global, DC, zone, host. Every leaf a scope supplies replaces the one above it; everything else is inherited. [Resolution](docs/explanation/resolution.md)
+4. The values reach the application one of three ways, all from the same revision: the embedded Go reader, `GET /v1/config/{application}` on `ucsd server`, or a YAML file that `ucsd agent` keeps in step. [Architecture](docs/explanation/architecture.md)
 
-The integration tests skip unless `UCS_TEST_MONGO_URI` is set. To run them, start a disposable replica set with `make mongo-up` and run `make test-integration`. See [test/README.md](test/README.md).
+The checkout example resolves to these values. A host selector always names its zone.
 
-## Debug Go locally
+| Selector                                 | `http.timeoutMs` | `http.retries` | `features.coupons` |
+| ---------------------------------------- | ---------------- | -------------- | ------------------ |
+| `checkout`                               | 1000             | 1              | true               |
+| `checkout`, zone `dc1`                   | 750              | 3              | true               |
+| `checkout`, zone `dc1`, host `worker-01` | 500              | 3              | true               |
 
-Install [Delve](https://github.com/go-delve/delve) for your Go toolchain and
-put `dlv` on your `PATH`. From the repository root, build and launch either
-command under Delve.
+Compare the [source document](testdata/checkout.yaml) with the [resolved host file](testdata/worker-01.resolved.yaml).
 
-```sh
-make debug
-dlv exec ./bin/debug/ucsd -- server --database ucs
-dlv exec ./bin/debug/ucsctl -- download checkout
-```
+## Quickstart
 
-`make debug` keeps source paths and debugging symbols and disables compiler
-optimizations and inlining. It writes the binaries to `bin/debug/`. Arguments
-after `--` go to the UCS command. Set the normal runtime environment described
-in the [server](cmd/ucsd/README.md) and [CLI](cmd/ucsctl/README.md) guides.
-
-To debug a single unit test without MongoDB, run:
+From the repository root, with Docker and Go 1.26.12 or newer:
 
 ```sh
-dlv test ./source -- -test.run '^TestCheckout$'
+docker compose -f test/integration/compose.yaml up -d --wait
+make build
+export UCS_MONGO_URI='mongodb://127.0.0.1:27018/?replicaSet=ucs-test'
+export UCS_READ_ALL_TOKEN='dev-read-token'
+export UCS_ADMIN_TOKEN='dev-admin-token'
+bin/ucsd server --admin-application checkout --admin-actor operator
 ```
 
-At the Delve prompt, use `break main.main` for a command or `break TestCheckout`
-for the test, then `continue` to reach the breakpoint.
+In a second terminal, publish the example application and read it:
 
-In VS Code, install the Go extension (`golang.go`), open the repository root,
-and choose **UCS: Debug server**, **UCS: Debug CLI download**, or
-**UCS: Debug TestCheckout** in **Run and Debug**. Press **F5** to start.
-The server and CLI profiles run `make debug` first and inherit the editor's
-environment. For those profiles, start VS Code from an environment with the
-required UCS variables set. Edit `.vscode/launch.json` to change command arguments.
+```sh
+export UCS_ADMIN_URL='http://127.0.0.1:8080'
+export UCS_ADMIN_TOKEN='dev-admin-token'
+export UCS_READ_ALL_TOKEN='dev-read-token'
+bin/ucsctl upload testdata/checkout.yaml --create
+curl --fail --silent --show-error \
+  -H "Authorization: Bearer $UCS_READ_ALL_TOKEN" \
+  'http://127.0.0.1:8080/v1/config/checkout?zone=dc1&host=worker-01'
+```
 
-## How a server inherits configuration
-
-Each YAML source document defines typed keys, required defaults, optional descriptions, and overrides. Resolution applies defaults, then global, DC, zone, and host overrides. Each supplied leaf replaces the previous value. Omitted properties inherit, including siblings inside the same object. Explicit values such as zero and false are preserved.
-
-A resolved YAML mapping can contain both parameters and nested mappings. UCS
-preserves strings, integers, floats, booleans, sequences, and explicit null
-values. Declare a parameter with `nullable: true` to allow a null default or
-full-source override. A null in an override PATCH removes the override and
-restores inheritance.
-
-The checkout example produces these effective values. A host selector always includes its zone. [Complete source YAML](testdata/checkout.yaml) · [Resolved worker file](testdata/worker-01.resolved.yaml)
-
-| Selector                   | http.timeoutMs | http.retries | features.coupons |
-| -------------------------- | -------------: | -----------: | ---------------- |
-| checkout                   |           1000 |            1 | true             |
-| checkout / dc1             |            750 |            3 | true             |
-| checkout / dc1 / worker-01 |            500 |            3 | true             |
-
-Updating the DC retry count changes the value inherited by worker-01 while preserving its host-specific timeout.
+The upload prints `ucsctl: uploaded checkout at "r1"`, and the read returns the `worker-01` document from the table above. The [Quickstart tutorial](docs/getting-started/quickstart.md) walks through the same path with every output explained, then publishes a second revision. The two token values are examples for a loopback listener; see [Run the read server](docs/how-to/run-server.md) for real credentials and TLS.
 
 ## Read from Go
 
-For a local source document, read the YAML bytes and pass them to `source.Parse(data, revision)` from `github.com/brambrist/ucs/source`. It validates all scopes and returns an immutable `ucs.Reader`. Supply the revision associated with those bytes. The checkout fixture can be exercised with `go test ./source -run TestCheckout -v`. [Source reader](source/source.go)
+Pass the YAML bytes of a source document to `source.Parse(data, revision)` from `github.com/brambrist/ucs/source`. It validates every scope and returns an immutable `ucs.Reader`. The checkout fixture is exercised by `go test ./source -run TestCheckout -v`.
 
-The following application function accepts a reader supplied by the caller. It returns a snapshot containing the application revision and caller-owned YAML bytes. The retry policy defaults to three attempts, 600 ms per attempt, and two seconds overall. An earlier caller deadline takes precedence. [Reader contract](reader.go) · [Read policy](read_policy.go)
-
-Use `snapshot.Lookup("application.runtime.worker.tags[0]")` to read a value by
-dot-separated path and zero-based sequence index. The returned `found` flag
-distinguishes a present null from a missing property.
+The function below accepts a reader from the caller, wraps it with the default read policy, and resolves the `worker-01` selector. The policy defaults to 3 attempts, 600 ms per attempt, and 2 s overall; an earlier caller deadline wins.
 
 ```go
 package checkout
@@ -88,6 +71,7 @@ import (
     "github.com/brambrist/ucs"
 )
 
+// ReadWorkerConfig resolves the configuration of worker-01 in zone dc1.
 func ReadWorkerConfig(ctx context.Context, source ucs.Reader) (ucs.Snapshot, error) {
     reader, err := ucs.WithReadPolicy(source, ucs.DefaultReadPolicy())
     if err != nil {
@@ -101,129 +85,60 @@ func ReadWorkerConfig(ctx context.Context, source ucs.Reader) (ucs.Snapshot, err
 }
 ```
 
-In a long-running application, construct the wrapped reader once and reuse it across calls. For MongoDB, pass a database from your existing Go driver v2 client to `embedded.Open`. Use a replica set, enable read and change-stream access to the UCS collections, and configure the client with `SetRetryReads(false)` so UCS owns read retries. The reader warms the selected host, including inherited properties, and loads additional selectors on demand.
+Read a value from the snapshot by property path with `snapshot.Lookup("http.timeoutMs")`: dot-separated keys and zero-based sequence indices, as in `application.tags[0]`. The `found` flag separates a present `null` from a missing key. [Go API](docs/reference/go-api.md)
 
-```go
-// Imports include "github.com/brambrist/ucs" and "github.com/brambrist/ucs/embedded".
-// db is a *mongo.Database. Keep reader alive for the application lifetime.
-key := ucs.Selector{Application: "checkout", Zone: "dc1", Host: "worker-01"}
-reader, err := embedded.Open(ctx, db, key, embedded.Options{})
-if err != nil {
-    return err
-}
-defer reader.Close()
-snapshot, err := reader.Resolve(ctx, key)
-if err != nil {
-    return err
-}
-// Consume snapshot.YAML and snapshot.Revision here.
-```
+For MongoDB, open `embedded.Open` for one selector or `embedded.OpenServer` for every application, and close the reader before you disconnect the client. Each reader owns one change stream. [Embed the Go reader](docs/how-to/embed-reader.md) has a complete program, [Read policy](docs/explanation/read-policy.md) the retries.
 
-`embedded.OpenServer` stages all declared views before returning. Both modes default to 4,096 cached entries, 64 MiB of YAML and a 30-second freshness limit. Each reader owns a change stream. Reuse it across requests and close it before disconnecting the MongoDB client. [Reader implementation](embedded/reader.go)
+## Run the project checks
 
-## Stand-alone usage
-
-Build the server and CLI and set the MongoDB replica-set URI. This example uses the local test fixture. Set `--database` to the namespace you want to serve. [MongoDB test fixture](test/integration/compose.yaml)
+From the repository root, with Go 1.26.12 or newer:
 
 ```sh
-go build -o bin/ucsd ./cmd/ucsd
-go build -o bin/ucsctl ./cmd/ucsctl
-export UCS_MONGO_URI='mongodb://127.0.0.1:27018/?replicaSet=ucs-test'
+make check
 ```
 
-### Read any selector
+`make check` is the local gate that CI runs: formatting (`gofumpt` and `goimports`), `go vet`, `golangci-lint`, and the unit suite with the race detector. The unit suite needs no MongoDB. The linters and formatters are tool dependencies of `go.mod`, so nothing needs a separate install.
 
-Use an all-selector bearer token to serve every application and leaf in the database. Choose the selector in the request URL. Run the server and curl in separate terminals with the same token value.
+The integration tests run against a disposable single-member replica set. Start it, run the suite, and stop it:
 
 ```sh
-export UCS_READ_ALL_TOKEN="$(openssl rand -hex 32)"
-env -u UCS_READ_TOKEN -u UCS_ADMIN_TOKEN bin/ucsd server \
-  --database ucs --listen 127.0.0.1:8080
+make mongo-up
+make test-integration
+make mongo-down
 ```
+
+`make mongo-up` needs a local `mongod`, MongoDB 8.0. With Docker, `docker compose -f test/integration/compose.yaml up -d --wait` starts the same fixture instead. The suite runs one package at a time, because MongoDB has one server-wide fail point. [test/README.md](test/README.md) has the details.
+
+The documentation has its own gate:
 
 ```sh
-curl --fail-with-body --silent --show-error \
-  -H "Authorization: Bearer $UCS_READ_ALL_TOKEN" \
-  'http://127.0.0.1:8080/v1/config/topology-prefill?dc=dc01&zone=dev&host=srv-0002'
+make docs-install
+make docs-check
 ```
 
-### Read with a scoped workload token
-
-Use `UCS_READ_TOKEN` to grant an exact selector. Include `--dc` for a DC-qualified selector. To grant several exact selectors, pass `--read-selectors selectors.json` in place of the selector flags. [Selector file format](cmd/ucsd/README.md)
-
-```sh
-export UCS_READ_TOKEN="$(openssl rand -hex 32)"
-env -u UCS_READ_ALL_TOKEN -u UCS_ADMIN_TOKEN bin/ucsd server \
-  --database ucs --listen 127.0.0.1:8080 \
-  --application topology-prefill --dc dc01 --zone dev --host srv-0002
-```
-
-Send `UCS_READ_TOKEN` as the bearer credential and use the exact selector in the request URL.
-
-### Enable source uploads and edits
-
-Set a distinct `UCS_ADMIN_TOKEN` and choose the application it can administer with `--admin-application`. The read token and admin token have independent scopes. Use the same admin token in the terminal running `ucsctl`.
-
-```sh
-export UCS_READ_ALL_TOKEN="$(openssl rand -hex 32)"
-export UCS_ADMIN_TOKEN="$(openssl rand -hex 32)"
-env -u UCS_READ_TOKEN bin/ucsd server \
-  --database ucs --listen 127.0.0.1:8080 \
-  --admin-application checkout --admin-actor operator
-```
-
-```sh
-export UCS_ADMIN_URL='http://127.0.0.1:8080'
-bin/ucsctl upload testdata/checkout.yaml --create
-```
-
-### Run an agent
-
-The UCS agent runs alongside the consuming application and fetches its resolved YAML. In HTTP mode, start the agent against the zone service, then query it from another terminal. Each request supplies its own selector.
-
-```sh
-ucsd agent --upstream https://ucs.dc1.example --listen 127.0.0.1:8080
-```
-
-```sh
-curl --fail 'http://127.0.0.1:8080/v1/config/checkout?zone=dc1&host=worker-01'
-```
-
-For an application that reads a YAML file, give the selector and output path to the agent at startup. The agent replaces the file atomically and preserves the last complete file on transient failures.
-
-```sh
-ucsd agent --upstream https://ucs.dc1.example \
-  --application checkout --zone dc1 --host worker-01 \
-  --output /run/checkout/config.yaml
-```
-
-## Administration and backups
-
-DevOps operators use `ucsctl` against the authenticated administrative API. Create an application from its source YAML, download it for editing, and upload the change using the current head ETag. The sample update assumes the observed ETag was `"r12"`. A concurrent write causes the update to fail its precondition.
-
-```sh
-ucsctl upload testdata/checkout.yaml --create
-ucsctl download checkout --out checkout.yaml
-ucsctl upload checkout.yaml --if-match '"r12"'
-ucsctl download checkout --revision 10 --out previous.yaml
-ucsctl backup --out ucs-backup.tar
-```
-
-To recover into an empty destination namespace, use `ucsctl restore --from ucs-backup.tar`. The design retains the most recent 20 revisions per application by default. REST CRUD and CLI operations enforce business/system option permissions and zone/host scope grants. [REST endpoints, permissions, and CLI contract](specs/001-unified-config/interfaces.md)
-
-## Deployment and cache behavior
-
-The deployment design uses an active-active UCS tier with at least three ready instances per zone and a MongoDB replica set. Each stand-alone server warms all live configurations and catches up on changes received during loading before becoming ready. After startup, cache misses load on demand and MongoDB change streams propagate updates. The capacity target is 10,000 aggregate configuration reads per second. [Example cluster topology](deploy/topology.yaml) · [Storage, failover, caching, and logging](specs/001-unified-config/design.md)
+`make docs-install` puts the toolchain in place once, and `make docs-check` runs markdownlint, prettier, Vale, lychee, Spectral, and a strict MkDocs build. [docs/README.md](docs/README.md) is the guide for writing pages. `make help` lists every target.
 
 ## Repository guide
 
-| Path                                                                  | Contents                                                                                                                                                     |
-| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Module root                                                           | Public Go types, read policy, and their tests                                                                                                                |
-| `source/`, `embedded/`, `remote/`                                     | Public packages: the YAML source reader, the MongoDB-backed reader, and the HTTP reader                                                                      |
-| [internal](internal)                                                  | `server`, `cli`, `store` and its MongoDB `driver`, `admin`, `agent`, `archive`, `cache`, `resolver`, `logging`, the `mongotest` helper, and support packages |
-| [cmd/ucsd](cmd/ucsd/README.md) and [cmd/ucsctl](cmd/ucsctl/README.md) | Thin `main` packages that call `internal/server` and `internal/cli`                                                                                          |
-| [testdata](testdata)                                                  | Shared YAML fixtures for tests                                                                                                                               |
-| [test](test/README.md)                                                | Integration environment: Compose fixture, `make mongo-up`, `make test-integration`                                                                           |
-| [Behavioral specification](specs/001-unified-config/spec.md)          | YAML model, inheritance, revision retention, and consistency                                                                                                 |
-| [Acceptance scenarios](specs/001-unified-config/acceptance.md)        | Correctness, failover, and load-test criteria                                                                                                                |
+| Path                                                                                            | Contents                                                                                                                                                                 |
+| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Module root                                                                                     | Public Go types: the reader contract, the selector, the read policy, and snapshot lookup, with their tests.                                                              |
+| [`source/`](source/source.go), [`embedded/`](embedded/reader.go), [`remote/`](remote/reader.go) | Public packages: the YAML source reader, the MongoDB-backed reader, and the HTTP reader.                                                                                 |
+| [`internal/`](internal)                                                                         | `server`, `cli`, `store` and its MongoDB `driver`, `admin`, `agent`, `archive`, `cache`, `resolver`, `propertypath`, `logging`, `buildinfo`, and the `mongotest` helper. |
+| [`cmd/ucsd`](cmd/ucsd/README.md), [`cmd/ucsctl`](cmd/ucsctl/README.md)                          | Thin `main` packages that call `internal/server` and `internal/cli`.                                                                                                     |
+| [`api/`](api/README.md)                                                                         | `openapi.yaml`, the contract of the HTTP API, and the source of the REST reference.                                                                                      |
+| [`docs/`](docs/index.md)                                                                        | The documentation site: MkDocs Material, Diátaxis layout, with [the writing guide](docs/README.md).                                                                      |
+| [`build/`](build/README.md), [`deploy/`](deploy/topology.yaml)                                  | The container recipe and a topology example for a deployment renderer.                                                                                                   |
+| `scripts/`                                                                                      | Generators of documentation that must not be edited by hand, such as the CLI reference pages.                                                                            |
+| [`specs/`](specs/001-unified-config/spec.md)                                                    | The design record: specification, design, interfaces, implementation sequence, and acceptance scenarios, each with notes on the current implementation.                  |
+| [`test/`](test/README.md), [`testdata/`](testdata/checkout.yaml)                                | The integration environment: the Compose fixture and the Makefile targets; shared YAML fixtures for the tests.                                                           |
+| [`tools/`](tools/docs/requirements.txt)                                                         | The documentation toolchain: pinned Python and Node packages, and the MkDocs hook that renders the OpenAPI contract.                                                     |
+| `.github/`, `.vscode/`                                                                          | The CI workflow, Dependabot, the code owners, the PR template; editor launch profiles for debugging.                                                                     |
+
+## Documentation
+
+The documentation site is in `docs/` and builds with `make docs-serve`. Start with the [Quickstart](docs/getting-started/quickstart.md); the [reference](docs/reference/configuration.md) lists every flag, variable, and limit; the [decisions](docs/adr/index.md) record why UCS is built the way it is. The [CLI reference](docs/reference/cli/ucsctl.md) is generated from the help text of the binaries.
+
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before a pull request. It covers the prerequisites, the checks, the commit convention, and where tests and documentation go. [SECURITY.md](SECURITY.md) says how to report a vulnerability privately, and [CHANGELOG.md](CHANGELOG.md) records what changed.

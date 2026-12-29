@@ -1,5 +1,9 @@
 # Unified configuration service
 
+> **Status (2026-12-29):** Implemented for the YAML model, resolution, revisions, and the three delivery paths, at commit `9d75910`. The capacity and placement numbers are targets. Claims the code contradicts carry a _Current implementation_ note. The current documentation is the [documentation site](https://github.com/brambrist/ucs/blob/main/docs/index.md): start with the [source schema](https://github.com/brambrist/ucs/blob/main/docs/reference/source-schema.md) and [resolution](https://github.com/brambrist/ucs/blob/main/docs/explanation/resolution.md).
+>
+> This file is a design record. Its text stays as written; the notes below say what the code does today.
+
 ## Consumer contract
 
 One application owns a YAML source document. Its schema is a mapping of root keys. Every declared node requires a type and a default and may have a description. Objects also require named properties. Their default must equal the mapping of child defaults. Every leaf requires a business or system class. Mappings may contain both parameters and nested mappings. UCS supports strings, integers, numbers, booleans, and arrays. Declare homogeneous scalar items with `items: {type: string}` or another supported scalar type. Use `items: {type: any}` for mixed YAML sequences, including nested values. Use `nullable: true` on a parameter to allow explicit null in defaults or full-source overrides. Null in an override PATCH removes that override and restores inheritance. Duplicate keys, aliases, unknown fields and mismatched types fail validation before publication.
@@ -10,12 +14,18 @@ Before readiness a stand-alone server caches all current configurations. Embedde
 
 Go callers can link the resolver using the public Reader contract. Provide an embedded Mongo-backed implementation and a remote implementation for callers using service credentials. Other applications can query a loopback agent with a selector or consume a persisted YAML snapshot. Embedded readers use read-only MongoDB credentials.
 
+> **Current implementation (2026-12-29):** All three Go readers exist: `source.Parse` for one document, `embedded.Open` and `embedded.OpenServer` for MongoDB, and `remote.New` for HTTP ([Embed the Go reader](https://github.com/brambrist/ucs/blob/main/docs/how-to/embed-reader.md)). The file agent works ([Run the agent](https://github.com/brambrist/ucs/blob/main/docs/how-to/run-agent.md)). The loopback agent can't start at commit `9d75910`: `parseAgentConfig` in `internal/server/agent.go` validates an empty selector in loopback mode, and the command exits with `invalid selector: application is required`. The read handler it would serve is the server's own.
+
 ## Revisions and consistency
 
 Revision numbers increase per application. Each committed change publishes one complete source revision, including schema and overrides. Retain the newest N revisions per application, counting the current one and delete tombstones. N is operator-configurable, positive, and defaults to 20. A delete makes current reads return missing. Recreating the application continues its revision sequence. Rolling back publishes a retained document as a new revision. History is administrative data.
 
 Each response is internally consistent at one revision. Across readers, changes propagate asynchronously. With a healthy database and network, target convergence within two seconds for 99% of changes. In degraded operation, allow already cached values for at most 30 seconds since last verified fresh, then return unavailable. A published file retains its last complete contents on transient failure. Consumers that require freshness must monitor the agent's sync status. On confirmed deletion remove the managed file and report missing.
 
+> **Current implementation (2026-12-29):** Revisions, retention (`--retention`, default 20), tombstones, rollback, and continued numbering after recreation are implemented and tested ([Revisions](https://github.com/brambrist/ucs/blob/main/docs/explanation/revisions.md)). Staleness is bounded by cache expiry: an entry expires 30 seconds after its load, and the entries a warm-up installs expire between 30 and 60 seconds after the warm-up ([Read policy](https://github.com/brambrist/ucs/blob/main/docs/explanation/read-policy.md)). There is no agent sync status endpoint. The agent reports the revision and the error of every sync as JSON log lines (`configuration synced`, `configuration missing`, `configuration sync failed`), so a consumer watches the log or the file; a status endpoint is planned, not built. The two-second convergence target is not measured: readers learn of a publication through a MongoDB change stream, and no load or convergence harness exists (A8 and A9 in [acceptance.md](acceptance.md)).
+
 ## Capacity and placement
 
 Plan for tens of simultaneously active UCS server replicas, with at least three in every zone including each DC. Clients prefer their local zone. Any ready replica may serve reads and administrative writes. Design for 10,000 aggregate configuration reads per second. The benchmark profile and failover gates are in [acceptance.md](acceptance.md).
+
+> **Current implementation (2026-12-29):** The placement is a design target. The repository holds a topology example (`deploy/topology.yaml`) and a container recipe (`build/Dockerfile`), and no deployment manifests. No harness sustains or measures 10,000 reads per second; the benchmarks are package-level microbenchmarks in `internal/cache`, `source`, and the module root. Any ready replica does serve reads and administrative writes, because every publication compares the head inside one MongoDB transaction. A8 and A9 in [acceptance.md](acceptance.md) are not automated.
