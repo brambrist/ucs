@@ -19,19 +19,23 @@ func (s *sourceRoutes) create(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "expected If-None-Match: *", http.StatusPreconditionFailed)
 		return
 	}
+
 	body, ok := readSourceBody(w, r)
 	if !ok {
 		return
 	}
+
 	parsed, err := source.Parse(body, 0)
 	if err != nil {
 		s.writeRejection(w, err, http.StatusUnprocessableEntity, "invalid source")
 		return
 	}
+
 	if parsed.Application() != s.opts.Application {
 		http.Error(w, "application outside credential scope", http.StatusForbidden)
 		return
 	}
+
 	s.publish(w, r, publication{
 		mutation: store.Mutation{Application: s.opts.Application, Actor: s.opts.Actor, Operation: store.Create, YAML: body},
 		status:   http.StatusCreated,
@@ -46,6 +50,7 @@ func (s *sourceRoutes) get(w http.ResponseWriter, r *http.Request) {
 		s.writeReadError(w, err)
 		return
 	}
+
 	w.Header().Set("ETag", revisionETag(current.Number))
 	w.Header().Set("Content-Type", "application/yaml")
 	_, _ = w.Write(current.YAML)
@@ -59,6 +64,7 @@ func (s *sourceRoutes) head(w http.ResponseWriter, r *http.Request) {
 		s.writeReadError(w, err)
 		return
 	}
+
 	w.Header().Set("ETag", revisionETag(current.Number))
 	w.Header().Set("Content-Type", "application/yaml")
 	w.WriteHeader(http.StatusOK)
@@ -73,29 +79,36 @@ func (s *sourceRoutes) replace(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+
 	body, ok := readSourceBody(w, r)
 	if !ok {
 		return
 	}
+
 	if r.Method == http.MethodPatch {
 		if body, ok = s.patch(w, r, revision, body); !ok {
 			return
 		}
+
 		if body == nil {
 			w.Header().Set("ETag", revisionETag(revision))
 			w.WriteHeader(http.StatusNoContent)
+
 			return
 		}
 	}
+
 	parsed, err := source.Parse(body, 0)
 	if err != nil {
 		s.writeRejection(w, err, http.StatusUnprocessableEntity, "invalid source")
 		return
 	}
+
 	if parsed.Application() != s.opts.Application {
 		http.Error(w, "application outside credential scope", http.StatusForbidden)
 		return
 	}
+
 	s.publish(w, r, publication{mutation: store.Mutation{
 		Application: s.opts.Application, Actor: s.opts.Actor, Operation: store.Update, Expected: revision, YAML: body,
 	}, status: http.StatusNoContent})
@@ -110,6 +123,7 @@ func (s *sourceRoutes) patch(w http.ResponseWriter, r *http.Request, revision in
 		s.writePreconditionError(w, err)
 		return nil, false
 	}
+
 	body, err := source.PatchOverrides(current.YAML, patch, s.allows)
 	switch {
 	case errors.Is(err, source.ErrPatchDenied):
@@ -119,6 +133,7 @@ func (s *sourceRoutes) patch(w http.ResponseWriter, r *http.Request, revision in
 		s.writeRejection(w, err, http.StatusUnprocessableEntity, "invalid override patch")
 		return nil, false
 	}
+
 	return body, true
 }
 
@@ -128,11 +143,13 @@ func (s *sourceRoutes) rollback(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+
 	target, ok := parseRevision(r.PathValue("revision"))
 	if !ok {
 		http.Error(w, "invalid target revision", http.StatusBadRequest)
 		return
 	}
+
 	s.publish(w, r, publication{mutation: store.Mutation{
 		Application: s.opts.Application, Actor: s.opts.Actor, Operation: store.Rollback, Expected: current, Target: target,
 	}, status: http.StatusNoContent})
@@ -144,6 +161,7 @@ func (s *sourceRoutes) remove(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+
 	s.publish(w, r, publication{mutation: store.Mutation{
 		Application: s.opts.Application, Actor: s.opts.Actor, Operation: store.Delete, Expected: revision,
 	}, status: http.StatusNoContent})
@@ -156,6 +174,7 @@ func (s *sourceRoutes) listVersions(w http.ResponseWriter, r *http.Request) {
 		s.writeReadError(w, err)
 		return
 	}
+
 	writeJSON(w, struct {
 		Versions []store.RevisionMetadata `json:"versions"`
 	}{Versions: versions})
@@ -169,16 +188,20 @@ func (s *sourceRoutes) version(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid revision", http.StatusBadRequest)
 		return
 	}
+
 	version, err := s.opts.Repo.Version(r.Context(), s.opts.Application, number)
 	if err != nil {
 		s.writeReadError(w, err)
 		return
 	}
+
 	w.Header().Set("ETag", revisionETag(version.Number))
+
 	if version.Deleted {
 		writeJSON(w, version.Metadata())
 		return
 	}
+
 	w.Header().Set("Content-Type", "application/yaml")
 	_, _ = w.Write(version.YAML)
 }

@@ -17,6 +17,7 @@ func (f yamlFloat) MarshalYAML() (any, error) {
 	if !strings.ContainsAny(value, ".eE") {
 		value += ".0"
 	}
+
 	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!float", Value: value}, nil
 }
 
@@ -28,6 +29,7 @@ func preserveYAMLTypes(value any, depth int) (any, error) {
 	if depth > maxDepth {
 		return nil, fmt.Errorf("%w: nesting deeper than %d levels", ErrInvalidSource, maxDepth)
 	}
+
 	switch v := value.(type) {
 	case map[string]any:
 		for key, child := range v {
@@ -35,6 +37,7 @@ func preserveYAMLTypes(value any, depth int) (any, error) {
 			if err != nil {
 				return nil, err
 			}
+
 			v[key] = next
 		}
 	case []any:
@@ -43,6 +46,7 @@ func preserveYAMLTypes(value any, depth int) (any, error) {
 			if err != nil {
 				return nil, err
 			}
+
 			v[i] = next
 		}
 	case float64:
@@ -50,6 +54,7 @@ func preserveYAMLTypes(value any, depth int) (any, error) {
 			return yamlFloat(v), nil
 		}
 	}
+
 	return value, nil
 }
 
@@ -60,6 +65,7 @@ func copyYAMLValue(value any, depth int) (any, error) {
 	if depth > maxDepth {
 		return nil, fmt.Errorf("%w: nesting deeper than %d levels", ErrInvalidSource, maxDepth)
 	}
+
 	switch v := value.(type) {
 	case map[string]any:
 		result := make(map[string]any, len(v))
@@ -68,8 +74,10 @@ func copyYAMLValue(value any, depth int) (any, error) {
 			if err != nil {
 				return nil, err
 			}
+
 			result[key] = copied
 		}
+
 		return result, nil
 	case []any:
 		result := make([]any, len(v))
@@ -78,8 +86,10 @@ func copyYAMLValue(value any, depth int) (any, error) {
 			if err != nil {
 				return nil, err
 			}
+
 			result[i] = copied
 		}
+
 		return result, nil
 	default:
 		return value, nil
@@ -93,5 +103,6 @@ func prepared(value any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+
 	return preserveYAMLTypes(copied, 1)
 }

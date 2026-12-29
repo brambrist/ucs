@@ -28,9 +28,11 @@ func (s Snapshot) Document() (Document, error) {
 	if err := yaml.Unmarshal(s.YAML, &root); err != nil {
 		return Document{}, err
 	}
+
 	if root == nil {
 		return Document{}, errors.New("resolved YAML is not a mapping")
 	}
+
 	return Document{root: root}, nil
 }
 
@@ -46,6 +48,7 @@ func (s Snapshot) Lookup(path string) (value any, found bool, err error) {
 	if err != nil {
 		return nil, false, err
 	}
+
 	return document.Lookup(path)
 }
 
@@ -57,6 +60,8 @@ func (d Document) Lookup(path string) (value any, found bool, err error) {
 	if err != nil {
 		return nil, false, err
 	}
+
 	value, found = propertypath.Lookup(d.root, steps)
+
 	return value, found, nil
 }

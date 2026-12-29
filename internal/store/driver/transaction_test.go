@@ -104,6 +104,7 @@ func TestRunTransaction(t *testing.T) {
 				if attempt < 2 {
 					return unknownCommit(attempt)
 				}
+
 				return nil
 			},
 			// Nothing is aborted or replayed while the outcome is unknown.
@@ -160,6 +161,7 @@ func TestRunTransaction(t *testing.T) {
 				case 1:
 					return labeled("TransientTransactionError")
 				}
+
 				return nil
 			},
 			starts:  2,
@@ -192,25 +194,32 @@ func TestRunTransaction(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
+
 			s := &fakeSession{commit: func(attempt int) error {
 				if attempt == test.cancelAtCommit && test.cancelAtCommit != 0 {
 					cancel()
 				}
+
 				if test.commit == nil {
 					return nil
 				}
+
 				return test.commit(attempt)
 			}}
 			runs := 0
+
 			err := runTransaction(ctx, s, func(context.Context) error {
 				run := runs
 				runs++
+
 				if test.cancelInCallback {
 					cancel()
 				}
+
 				if test.callback == nil {
 					return nil
 				}
+
 				return test.callback(run)
 			})
 			switch {
@@ -219,6 +228,7 @@ func TestRunTransaction(t *testing.T) {
 			case !errors.Is(err, test.want):
 				t.Fatalf("runTransaction() = %v, want %v", err, test.want)
 			}
+
 			if s.starts != test.starts || s.commits != test.commits || s.aborts != test.aborts || runs != test.runs || s.ends != 0 {
 				t.Fatalf("protocol: %d starts, %d commits, %d aborts, %d callback runs, %d ends; want %d, %d, %d, %d, 0",
 					s.starts, s.commits, s.aborts, runs, s.ends, test.starts, test.commits, test.aborts, test.runs)
@@ -235,16 +245,19 @@ func TestBackoff(t *testing.T) {
 		if attempt < 5 {
 			bound = commitBackoffBase << attempt
 		}
+
 		for range 50 {
 			if d := backoff(attempt); d < 0 || d >= bound {
 				t.Fatalf("backoff(%d) = %v, want a pause below %v", attempt, d, bound)
 			}
 		}
 	}
+
 	seen := make(map[time.Duration]bool)
 	for range 20 {
 		seen[backoff(10)] = true
 	}
+
 	if len(seen) == 1 {
 		t.Fatal("backoff always returns the same pause")
 	}
@@ -255,7 +268,9 @@ func TestPause(t *testing.T) {
 	if err := pause(ctx, time.Nanosecond); err != nil {
 		t.Fatalf("pause on a live context = %v", err)
 	}
+
 	cancel()
+
 	if err := pause(ctx, time.Hour); !errors.Is(err, context.Canceled) {
 		t.Fatalf("pause on a canceled context = %v, want the context error at once", err)
 	}

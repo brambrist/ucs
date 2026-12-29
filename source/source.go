@@ -66,6 +66,7 @@ func join(path, key string) string {
 	if path == "" {
 		return key
 	}
+
 	return path + "." + key
 }
 
@@ -77,6 +78,7 @@ func (l location) keys(path []string) location {
 	for _, key := range path {
 		l = l.key(key)
 	}
+
 	return l
 }
 
@@ -91,6 +93,7 @@ func (l location) line() int {
 			return line
 		}
 	}
+
 	return 0
 }
 
@@ -109,13 +112,16 @@ func invalid(path string, line int, cause error, format string, args ...any) err
 	if line > 0 {
 		where = fmt.Sprintf("line %d: ", line)
 	}
+
 	if path != "" {
 		where += path + ": "
 	}
+
 	detail := fmt.Sprintf(format, args...)
 	if cause != nil {
 		return fmt.Errorf("%w: %s%s: %w", ErrInvalidSource, where, detail, cause)
 	}
+
 	return fmt.Errorf("%w: %s%s", ErrInvalidSource, where, detail)
 }
 
@@ -130,10 +136,12 @@ func DecodeDocument(data []byte) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+
 	m, err := object(doc.root, doc.at())
 	if err != nil {
 		return nil, err
 	}
+
 	return m, nil
 }
 
@@ -144,10 +152,12 @@ func EncodeDocument(document map[string]any) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+
 	value, err = preserveYAMLTypes(value, 1)
 	if err != nil {
 		return nil, err
 	}
+
 	return yaml.Marshal(value)
 }
 
@@ -164,32 +174,40 @@ func Parse(data []byte, revision uint64) (*Source, error) {
 	if len(data) > MaxSourceBytes {
 		return nil, fmt.Errorf("%w: document exceeds %d bytes", ErrInvalidSource, MaxSourceBytes)
 	}
+
 	doc, err := decode(data)
 	if err != nil {
 		return nil, err
 	}
+
 	at := doc.at()
+
 	root, err := object(doc.root, at, "apiVersion", "application", "schema", "overrides")
 	if err != nil {
 		return nil, err
 	}
+
 	if root["apiVersion"] != "ucs/v1" {
 		return nil, at.key("apiVersion").fail("expected ucs/v1, found %s", describe(root["apiVersion"]))
 	}
+
 	app, _ := root["application"].(string)
 	if err := (ucs.Selector{Application: app}).Validate(); err != nil {
 		return nil, at.key("application").failWith(err, "invalid application name")
 	}
+
 	fields, defaults, err := parseFields(root["schema"], at.key("schema"))
 	if err != nil {
 		return nil, err
 	}
+
 	d := resolver.Document{Defaults: defaults}
 	if overrides, ok := root["overrides"]; ok {
 		if err := parseOverrides(&d, fields, overrides, at.key("overrides")); err != nil {
 			return nil, err
 		}
 	}
+
 	return &Source{application: app, revision: revision, raw: slices.Clone(data), values: d}, nil
 }
 
@@ -201,24 +219,30 @@ func (s *Source) Resolve(ctx context.Context, selector ucs.Selector) (ucs.Snapsh
 	if err := ctx.Err(); err != nil {
 		return ucs.Snapshot{}, err
 	}
+
 	if err := s.validateSelector(selector); err != nil {
 		return ucs.Snapshot{}, err
 	}
+
 	v, err := s.values.Resolve(selector)
 	if err != nil {
 		return ucs.Snapshot{}, err
 	}
+
 	value, err := preserveYAMLTypes(v, 1)
 	if err != nil {
 		return ucs.Snapshot{}, err
 	}
+
 	data, err := yaml.Marshal(value)
 	if err != nil {
 		return ucs.Snapshot{}, err
 	}
+
 	if err := ctx.Err(); err != nil {
 		return ucs.Snapshot{}, err
 	}
+
 	return ucs.Snapshot{Revision: s.revision, YAML: data}, nil
 }
 
@@ -227,20 +251,27 @@ func (s *Source) Resolve(ctx context.Context, selector ucs.Selector) (ucs.Snapsh
 // that wraps ErrInvalidSource.
 func decode(data []byte) (document, error) {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
+
 	var doc yaml.Node
 	if err := decoder.Decode(&doc); err != nil {
 		if errors.Is(err, io.EOF) {
 			return document{}, fmt.Errorf("%w: empty document", ErrInvalidSource)
 		}
+
 		return document{}, fmt.Errorf("%w: %w", ErrInvalidSource, err)
 	}
+
 	var extra yaml.Node
 	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 		return document{}, fmt.Errorf("%w: expected exactly one YAML document", ErrInvalidSource)
 	}
+
 	d := document{lines: make(map[string]int)}
+
 	var err error
+
 	d.root, err = d.node(doc.Content[0], "", 1)
+
 	return d, err
 }
 
@@ -251,39 +282,48 @@ func (d document) node(n *yaml.Node, path string, depth int) (any, error) {
 	if depth > maxDepth {
 		return nil, invalid(path, n.Line, nil, "nesting deeper than %d levels", maxDepth)
 	}
+
 	switch n.ShortTag() {
 	case "!!map":
 		if n.Kind != yaml.MappingNode {
 			break
 		}
+
 		m := make(map[string]any, len(n.Content)/2)
 		for i := 0; i < len(n.Content); i += 2 {
 			key := n.Content[i]
 			if key.Kind != yaml.ScalarNode || key.ShortTag() != "!!str" {
 				return nil, invalid(path, key.Line, nil, "expected string keys, found %s", describeTag(key.ShortTag()))
 			}
+
 			if _, duplicate := m[key.Value]; duplicate {
 				return nil, invalid(join(path, key.Value), key.Line, nil, "duplicate key")
 			}
+
 			value, err := d.node(n.Content[i+1], join(path, key.Value), depth+1)
 			if err != nil {
 				return nil, err
 			}
+
 			m[key.Value] = value
 		}
+
 		return m, nil
 	case "!!seq":
 		if n.Kind != yaml.SequenceNode {
 			break
 		}
+
 		a := make([]any, 0, len(n.Content))
 		for i, child := range n.Content {
 			value, err := d.node(child, fmt.Sprintf("%s[%d]", path, i), depth+1)
 			if err != nil {
 				return nil, err
 			}
+
 			a = append(a, value)
 		}
+
 		return a, nil
 	case "!!null":
 		if n.Kind == yaml.ScalarNode {
@@ -293,12 +333,15 @@ func (d document) node(n *yaml.Node, path string, depth int) (any, error) {
 		if n.Kind != yaml.ScalarNode {
 			break
 		}
+
 		var v any
 		if err := n.Decode(&v); err != nil {
 			return nil, invalid(path, n.Line, err, "cannot decode scalar")
 		}
+
 		return v, nil
 	}
+
 	return nil, invalid(path, n.Line, nil, "unsupported YAML value %s", describeTag(n.ShortTag()))
 }
 
@@ -326,6 +369,7 @@ func describeTag(tag string) string {
 	if name, ok := strings.CutPrefix(tag, "!!"); ok {
 		return name
 	}
+
 	return tag
 }
 
@@ -338,6 +382,7 @@ func (s *Source) Selectors() []ucs.Selector {
 		keys = append(keys, ucs.Selector{Application: s.application, DC: dc})
 		keys = s.appendLocalSelectors(keys, dc)
 	}
+
 	return s.appendLocalSelectors(keys, "")
 }
 
@@ -346,10 +391,12 @@ func (s *Source) appendLocalSelectors(keys []ucs.Selector, dc string) []ucs.Sele
 	for _, zone := range slices.Sorted(maps.Keys(local.Zones)) {
 		keys = append(keys, ucs.Selector{Application: s.application, DC: dc, Zone: zone})
 	}
+
 	for _, zone := range slices.Sorted(maps.Keys(local.Hosts)) {
 		for _, host := range slices.Sorted(maps.Keys(local.Hosts[zone])) {
 			keys = append(keys, ucs.Selector{Application: s.application, DC: dc, Zone: zone, Host: host})
 		}
 	}
+
 	return keys
 }

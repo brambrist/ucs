@@ -15,8 +15,11 @@ import (
 // mode once validated the empty selector and could not start.
 func TestParseAgentConfig(t *testing.T) {
 	t.Parallel()
+
 	const upstream = "http://127.0.0.1:8080"
+
 	policy := ucs.DefaultReadPolicy()
+
 	tests := []struct {
 		name string
 		args []string
@@ -88,19 +91,24 @@ func TestParseAgentConfig(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+
 			config, err := parseAgentConfig(test.args, fixedEnv(nil), io.Discard, io.Discard)
 			if test.wantErr == "" {
 				if err != nil {
 					t.Fatalf("parseAgentConfig() error = %v, want none", err)
 				}
+
 				if *config != test.want {
 					t.Errorf("parseAgentConfig() = %+v, want %+v", *config, test.want)
 				}
+
 				return
 			}
+
 			if err == nil || !strings.Contains(err.Error(), test.wantErr) {
 				t.Fatalf("parseAgentConfig() error = %v, want a message containing %q", err, test.wantErr)
 			}
+
 			if got := errors.Is(err, ucs.ErrInvalidSelector); got != test.selectorErr {
 				t.Errorf("errors.Is(err, ErrInvalidSelector) = %v, want %v", got, test.selectorErr)
 			}

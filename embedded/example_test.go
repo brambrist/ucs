@@ -45,6 +45,7 @@ func ExampleOpen() {
 	if err != nil {
 		log.Fatal(err)
 	}
+
 	fmt.Printf("revision %d\n%s", snapshot.Revision, snapshot.YAML)
 }
 

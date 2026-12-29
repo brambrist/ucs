@@ -68,12 +68,15 @@ func (a *Adapter) MigrateLegacy(ctx context.Context) (int, error) {
 // repeated run leaves as it is.
 func (a *Adapter) MigrateLegacyReport(ctx context.Context) (MigrationReport, error) {
 	legacy := bson.M{"yaml": bson.M{"$type": "binData"}, "source": bson.M{"$exists": false}}
+
 	cursor, err := a.revisions.Find(ctx, legacy, options.Find().SetProjection(bson.M{"_id": 1}))
 	if err != nil {
 		return MigrationReport{}, fmt.Errorf("list legacy revisions: %w", err)
 	}
 	defer closeCursor(ctx, cursor)
+
 	var report MigrationReport
+
 	for cursor.Next(ctx) {
 		var item struct {
 			ID bson.ObjectID `bson:"_id"`
@@ -81,10 +84,12 @@ func (a *Adapter) MigrateLegacyReport(ctx context.Context) (MigrationReport, err
 		if err := cursor.Decode(&item); err != nil {
 			return report, fmt.Errorf("read legacy revision reference: %w", err)
 		}
+
 		outcome, err := a.migrateLegacyRevision(ctx, item.ID)
 		if err != nil {
 			return report, err
 		}
+
 		switch {
 		case outcome.converted:
 			report.Migrated++
@@ -95,15 +100,19 @@ func (a *Adapter) MigrateLegacyReport(ctx context.Context) (MigrationReport, err
 			}
 		}
 	}
+
 	if err := cursor.Err(); err != nil {
 		return report, fmt.Errorf("read legacy revisions: %w", err)
 	}
+
 	marker, cancel := context.WithTimeout(ctx, migrationTimeout)
 	defer cancel()
+
 	err = a.within(marker, func(t *transaction) error { return t.markSchemaVersion(report.Skipped) })
 	if err != nil {
 		return report, fmt.Errorf("record schema version: %w", err)
 	}
+
 	return report, nil
 }
 
@@ -123,6 +132,7 @@ func (o legacyOutcome) identify() string {
 	if o.application == "" {
 		return o.id.Hex()
 	}
+
 	return fmt.Sprintf("%s (%s/%d)", o.id.Hex(), o.application, o.number)
 }
 
@@ -135,62 +145,80 @@ func (o legacyOutcome) describe() string {
 // reported in the outcome and is not an error.
 func (a *Adapter) migrateLegacyRevision(ctx context.Context, id bson.ObjectID) (legacyOutcome, error) {
 	outcome := legacyOutcome{id: id}
+
 	work, cancel := context.WithTimeout(ctx, migrationTimeout)
 	defer cancel()
+
 	err := a.within(work, func(t *transaction) error {
 		outcome.converted, outcome.cause = false, nil
+
 		if err := t.LockNamespace(); err != nil {
 			return err
 		}
+
 		filter := bson.M{"_id": id, "source": bson.M{"$exists": false}}
+
 		var legacy storedRevision
 		if err := t.revisions.FindOne(t.ctx, filter).Decode(&legacy); err != nil {
 			if errors.Is(err, mongo.ErrNoDocuments) {
 				return nil // Another run converted it in the meantime.
 			}
+
 			return fmt.Errorf("read legacy revision: %w", err)
 		}
+
 		outcome.application, outcome.number = legacy.Application, legacy.Number
+
 		record, err := encodeRevision(legacy.revision())
 		if err != nil {
 			outcome.cause = err
 			return errUnconvertible
 		}
+
 		if _, err := marshalRevision(record); err != nil {
 			outcome.cause = err
 			return errUnconvertible
 		}
+
 		head, err := t.Head(legacy.Application)
 		if err != nil {
 			return err
 		}
+
 		if !head.Deleted && head.Number == legacy.Number {
 			// Take a write conflict on the head if publication races migration.
 			if _, err := t.heads.UpdateOne(t.ctx, bson.M{"_id": legacy.Application, "number": legacy.Number},
 				bson.M{"$set": bson.M{"bson_storage": true}}); err != nil {
 				return fmt.Errorf("mark head as migrated: %w", err)
 			}
+
 			if err := t.replaceFragments(record); err != nil {
 				if errors.Is(err, store.ErrScopeDeleted) || errors.Is(err, errScopeInconsistent) {
 					outcome.cause = err
 					return errUnconvertible
 				}
+
 				return err
 			}
 		}
+
 		update := bson.M{"$unset": bson.M{"yaml": ""}}
 		if record.Source != nil {
 			update["$set"] = bson.M{"source": record.Source}
 		}
+
 		if _, err := t.revisions.UpdateOne(t.ctx, filter, update); err != nil {
 			return fmt.Errorf("store converted revision: %w", err)
 		}
+
 		outcome.converted = true
+
 		return nil
 	})
 	if err != nil && !errors.Is(err, errUnconvertible) {
 		return outcome, fmt.Errorf("migrate legacy revision %s: %w", outcome.identify(), err)
 	}
+
 	return outcome, nil
 }
 
@@ -204,6 +232,7 @@ func (t *transaction) markSchemaVersion(skipped int) error {
 	if mongo.IsDuplicateKeyError(err) {
 		return errNamespaceRace
 	}
+
 	return err
 }
 
@@ -222,10 +251,12 @@ func (a *Adapter) DeleteScope(ctx context.Context, id string) error {
 	if id == "" || id == "default" {
 		return errors.New("a non-default scope id is required")
 	}
+
 	return a.within(ctx, func(t *transaction) error {
 		if err := t.LockNamespace(); err != nil {
 			return err
 		}
+
 		for _, lookup := range []struct {
 			collection *mongo.Collection
 			field      string
@@ -234,18 +265,22 @@ func (a *Adapter) DeleteScope(ctx context.Context, id string) error {
 			if err == nil {
 				return errors.New("scope has active children or fragments")
 			}
+
 			if !errors.Is(err, mongo.ErrNoDocuments) {
 				return fmt.Errorf("check scope %q: %w", id, err)
 			}
 		}
+
 		result, err := t.scopes.UpdateOne(t.ctx, bson.M{"_id": id, "is_deleted": false},
 			bson.M{"$set": bson.M{"is_deleted": true}})
 		if err != nil {
 			return fmt.Errorf("delete scope %q: %w", id, err)
 		}
+
 		if result.MatchedCount == 0 {
 			return fmt.Errorf("configuration scope %q: %w", id, store.ErrMissing)
 		}
+
 		return nil
 	})
 }

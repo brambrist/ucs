@@ -47,12 +47,14 @@ func etagOf(snapshot *ucs.Snapshot) string {
 func (f *fakeFetcher) set(snapshot *ucs.Snapshot, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
 	f.representation, f.err = snapshot, err
 }
 
 func (f *fakeFetcher) Fetch(_ context.Context, _ ucs.Selector, etag string) (ucs.Snapshot, string, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
 	f.requested = append(f.requested, etag)
 	switch {
 	case f.err != nil:
@@ -60,16 +62,19 @@ func (f *fakeFetcher) Fetch(_ context.Context, _ ucs.Selector, etag string) (ucs
 	case f.representation == nil:
 		return ucs.Snapshot{}, "", false, ucs.ErrMissing
 	}
+
 	current := etagOf(f.representation)
 	if etag != "" && etag == current {
 		return ucs.Snapshot{}, current, true, nil
 	}
+
 	return *f.representation, current, false, nil
 }
 
 func (f *fakeFetcher) asked() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
 	return append([]string(nil), f.requested...)
 }
 
@@ -90,26 +95,33 @@ type syncBuffer struct {
 func (b *syncBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+
 	return b.buf.Write(p)
 }
 
 func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+
 	return b.buf.String()
 }
 
 func startFileAgent(t *testing.T, snapshot *ucs.Snapshot, output string) *fileAgent {
 	t.Helper()
+
 	agent := &fileAgent{upstream: &fakeFetcher{representation: snapshot}, output: output, logs: &syncBuffer{}}
 	ctx, cancel := context.WithCancel(t.Context())
 	agent.cancel = cancel
+
 	done := make(chan error, 1)
 	go func() {
 		done <- RunFile(ctx, agent.upstream, ucs.Selector{Application: "checkout"}, agent.output, slog.New(slog.NewTextHandler(agent.logs, nil)))
 	}()
+
 	agent.done = done
+
 	synctest.Wait()
+
 	return agent
 }
 
@@ -124,6 +136,7 @@ func (a *fileAgent) stop(t *testing.T) {
 	t.Helper()
 	a.cancel()
 	synctest.Wait()
+
 	select {
 	case err := <-a.done:
 		if err != nil {
@@ -136,18 +149,22 @@ func (a *fileAgent) stop(t *testing.T) {
 
 func (a *fileAgent) content(t *testing.T) (data []byte, exists bool) {
 	t.Helper()
+
 	data, err := os.ReadFile(a.output)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, false
 	}
+
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	return data, true
 }
 
 func (a *fileAgent) requireFile(t *testing.T, want []byte) {
 	t.Helper()
+
 	data, exists := a.content(t)
 	if !exists || !bytes.Equal(data, want) {
 		t.Fatalf("file = %q (exists %v), want %q", data, exists, want)
@@ -156,6 +173,7 @@ func (a *fileAgent) requireFile(t *testing.T, want []byte) {
 
 func (a *fileAgent) requireMissing(t *testing.T) {
 	t.Helper()
+
 	if data, exists := a.content(t); exists {
 		t.Fatalf("file = %q, want it removed", data)
 	}
@@ -185,31 +203,41 @@ func TestRunFileSyncsAndReplaces(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		agent := startFileAgent(t, &firstConfig, newOutput(t))
 		defer agent.stop(t)
+
 		agent.requireFile(t, firstConfig.YAML)
+
 		info, err := os.Stat(agent.output)
 		if err != nil {
 			t.Fatal(err)
 		}
+
 		if info.Mode().Perm() != 0o600 {
 			t.Fatalf("published file mode = %o, want 0600", info.Mode().Perm())
 		}
+
 		polls(4)
 		agent.requireFile(t, firstConfig.YAML)
+
 		if got := count(agent.logs.String(), "configuration synced"); got != 1 {
 			t.Fatalf("synced %d time(s) for an unchanged upstream, want once", got)
 		}
+
 		agent.upstream.set(&nextConfig, nil)
 		poll()
 		agent.requireFile(t, nextConfig.YAML)
+
 		if got := count(agent.logs.String(), "configuration synced"); got != 2 {
 			t.Fatalf("synced %d time(s) after the change, want twice", got)
 		}
+
 		agent.upstream.set(nil, nil)
 		poll()
 		agent.requireMissing(t)
+
 		if got := count(agent.logs.String(), "configuration missing"); got != 1 {
 			t.Fatalf("reported missing %d time(s), want once", got)
 		}
+
 		agent.upstream.set(&nextConfig, nil)
 		poll()
 		agent.requireFile(t, nextConfig.YAML)
@@ -228,25 +256,32 @@ func TestRunFileKeepsLastGoodFileOnFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		agent := startFileAgent(t, &firstConfig, newOutput(t))
 		defer agent.stop(t)
+
 		agent.upstream.set(nil, errors.Join(ucs.ErrUnavailable, errors.New("HTTP 503")))
 		polls(3)
 		agent.requireFile(t, firstConfig.YAML)
+
 		if got := count(agent.logs.String(), "configuration sync failed"); got != 3 {
 			t.Fatalf("reported %d failures, want one per poll", got)
 		}
+
 		if !strings.Contains(agent.logs.String(), "HTTP 503") || !strings.Contains(agent.logs.String(), "error=") {
 			t.Fatalf("the warning must carry the cause: %s", agent.logs.String())
 		}
+
 		if got := count(agent.logs.String(), "configuration missing"); got != 0 {
 			t.Fatal("a transient failure was reported as a missing configuration")
 		}
+
 		agent.upstream.set(&firstConfig, nil)
 		poll()
 		agent.requireFile(t, firstConfig.YAML)
+
 		asked := agent.upstream.asked()
 		if asked[len(asked)-1] != etagOf(&firstConfig) {
 			t.Fatalf("the poll after the failure asked about %q, want the ETag kept from before the failure %q", asked[len(asked)-1], etagOf(&firstConfig))
 		}
+
 		if got := count(agent.logs.String(), "configuration synced"); got != 1 {
 			t.Fatalf("synced %d time(s), want only the initial publication", got)
 		}
@@ -259,13 +294,16 @@ func TestRunFileRestoresRemovedFile(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		agent := startFileAgent(t, &firstConfig, newOutput(t))
 		defer agent.stop(t)
+
 		if err := os.Remove(agent.output); err != nil {
 			t.Fatal(err)
 		}
+
 		poll()
 		agent.requireMissing(t)
 		poll()
 		agent.requireFile(t, firstConfig.YAML)
+
 		if got := count(agent.logs.String(), "configuration synced"); got != 2 {
 			t.Fatalf("synced %d time(s), want the restored file published again", got)
 		}
@@ -278,9 +316,11 @@ func TestRunFileRejectsInvalidRepresentation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		agent := startFileAgent(t, &ucs.Snapshot{Revision: 1, YAML: []byte("just a string\n")}, newOutput(t))
 		defer agent.stop(t)
+
 		agent.upstream.set(&ucs.Snapshot{Revision: 2, YAML: []byte("a: 1\n---\nb: 2\n")}, nil)
 		poll()
 		agent.requireMissing(t)
+
 		for _, want := range []string{"upstream must return a YAML mapping", "upstream must return one YAML document"} {
 			if !strings.Contains(agent.logs.String(), want) {
 				t.Fatalf("logs = %s, want %q", agent.logs.String(), want)
@@ -296,14 +336,18 @@ func TestRunFileStopsWithCancel(t *testing.T) {
 		output := newOutput(t)
 		agent := startFileAgent(t, &firstConfig, output)
 		canceled := time.Now()
+
 		agent.cancel()
 		synctest.Wait()
+
 		if err := <-agent.done; err != nil {
 			t.Fatalf("RunFile() = %v, want nil", err)
 		}
+
 		if elapsed := time.Since(canceled); elapsed >= pollInterval {
 			t.Fatalf("RunFile returned %s after cancellation, want before the next poll", elapsed)
 		}
+
 		if _, err := os.Stat(output + ".lock"); err != nil {
 			t.Fatalf("lock file: %v", err)
 		}
@@ -319,6 +363,7 @@ func TestRunFileLockIsExclusive(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		agent := startFileAgent(t, &firstConfig, newOutput(t))
 		defer agent.stop(t)
+
 		err := RunFile(t.Context(), agent.upstream, ucs.Selector{Application: "checkout"}, agent.output, slog.New(slog.NewTextHandler(&syncBuffer{}, nil)))
 		if !errors.Is(err, syscall.EWOULDBLOCK) || !strings.Contains(err.Error(), "take output lock") {
 			t.Fatalf("second RunFile() = %v, want the lock refusal wrapped", err)
@@ -332,6 +377,7 @@ func TestRunFileRequiresOutputDirectory(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		dir := t.TempDir()
 		missing := filepath.Join(dir, "absent", "config.yaml")
+
 		err := RunFile(t.Context(), &fakeFetcher{representation: &firstConfig}, ucs.Selector{Application: "checkout"}, missing,
 			slog.New(slog.NewTextHandler(&syncBuffer{}, nil)))
 		if err == nil || !strings.Contains(err.Error(), "resolve output directory") {
@@ -346,19 +392,24 @@ func TestRunFileReportsRejectedCredential(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		agent := startFileAgent(t, &firstConfig, newOutput(t))
 		defer agent.stop(t)
+
 		agent.upstream.set(nil, fmt.Errorf("%w: HTTP 401", remote.ErrUnauthorized))
 		poll()
 		agent.requireFile(t, firstConfig.YAML)
+
 		logs := agent.logs.String()
 		if level := "level=ERROR"; !strings.Contains(logs, level) || !strings.Contains(logs, "msg=\""+unauthorizedCredential+"\"") {
 			t.Fatalf("logs = %s, want an error naming the rejected credential", logs)
 		}
+
 		if !strings.Contains(logs, "upstream rejected credentials: HTTP 401") || strings.Contains(logs, "msg=\"configuration sync failed\"") {
 			t.Fatalf("logs = %s, want the upstream's cause carried and no generic warning", logs)
 		}
+
 		agent.upstream.set(&firstConfig, nil)
 		poll()
 		agent.requireFile(t, firstConfig.YAML)
+
 		if asked := agent.upstream.asked(); asked[len(asked)-1] != etagOf(&firstConfig) {
 			t.Fatalf("the poll after the rejected credential asked about %q, want the ETag kept from before", asked[len(asked)-1])
 		}

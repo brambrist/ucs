@@ -51,9 +51,11 @@ func (s *Source) validateSelector(selector ucs.Selector) error {
 	if err := selector.Validate(); err != nil {
 		return err
 	}
+
 	if selector.Application != s.application {
 		return fmt.Errorf("application %q is absent from this source", selector.Application)
 	}
+
 	return nil
 }
 
@@ -68,6 +70,7 @@ func (s *Source) LocalYAML(selector ucs.Selector) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+
 	return EncodeDocument(mappingAt(local, overridePath(selector)))
 }
 
@@ -83,39 +86,49 @@ func (s *Source) Provenance(ctx context.Context, selector ucs.Selector, path str
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
+
 	if err := s.validateSelector(selector); err != nil {
 		return result, err
 	}
+
 	steps, err := propertypath.Parse(path)
 	if err != nil {
 		return result, err
 	}
+
 	effective, err := s.values.Resolve(selector)
 	if err != nil {
 		return result, err
 	}
+
 	if result.Effective, err = findParameter(effective, steps); err != nil {
 		return result, err
 	}
+
 	if result.Local, err = findParameter(explicitOverrides(s.values, selector), steps); err != nil {
 		return result, err
 	}
+
 	chain := append([]ucs.Selector{selector}, selector.Parents()...)
 	if len(chain) > 1 {
 		inherited, err := s.values.Resolve(chain[1])
 		if err != nil {
 			return result, err
 		}
+
 		if result.Inherited, err = findParameter(inherited, steps); err != nil {
 			return result, err
 		}
 	}
+
 	if !result.Effective.Present {
 		return result, nil
 	}
+
 	if err := s.locate(&result, chain, steps, path); err != nil {
 		return ParameterProvenance{}, err
 	}
+
 	return result, nil
 }
 
@@ -131,25 +144,31 @@ func (s *Source) locate(result *ParameterProvenance, chain []ucs.Selector, steps
 			break
 		}
 	}
+
 	if _, mapping := result.Effective.Value.(map[string]any); mapping && len(parameter) == len(steps) {
 		return fmt.Errorf("%w: %s: addresses a mapping; choose a parameter", ErrInvalidSource, path)
 	}
+
 	for _, current := range chain {
 		if _, present := propertypath.Lookup(explicitOverrides(s.values, current), parameter); present {
 			result.Source = origin(current)
 			return nil
 		}
 	}
+
 	result.Source = &ParameterOrigin{Scope: "default"}
+
 	return nil
 }
 
 func findParameter(values map[string]any, steps []propertypath.Step) (ParameterValue, error) {
 	value, present := propertypath.Lookup(values, steps)
+
 	copied, err := copyYAMLValue(value, 1)
 	if err != nil {
 		return ParameterValue{}, err
 	}
+
 	return ParameterValue{Present: present, Value: copied}, nil
 }
 
@@ -163,6 +182,7 @@ func origin(selector ucs.Selector) *ParameterOrigin {
 	case selector.DC != "":
 		result.Scope = "dc"
 	}
+
 	return result
 }
 
@@ -177,10 +197,12 @@ func (s *Source) ReplaceLocal(selector ucs.Selector, data []byte, allows func(st
 	if err != nil {
 		return nil, err
 	}
+
 	values, err := object(input.root, input.at())
 	if err != nil {
 		return nil, err
 	}
+
 	return s.editLocal(selector, allows, func(_ map[string]field, _ map[string]any, at location) (map[string]any, location, error) {
 		return values, location{path: at.path, lines: []map[string]int{rebase(input.lines, at.path)}}, nil
 	})
@@ -198,26 +220,32 @@ func (s *Source) EditParameter(selector ucs.Selector, path string, data []byte, 
 	if err != nil {
 		return nil, err
 	}
+
 	return s.editLocal(selector, allows, func(fields map[string]field, local map[string]any, at location) (map[string]any, location, error) {
 		parameter, keys, err := parameterAt(fields, steps, path)
 		if err != nil {
 			return nil, at, err
 		}
+
 		if reset {
 			unsetPath(local, keys)
 			return local, at, nil
 		}
+
 		input, err := decode(data)
 		if err != nil {
 			return nil, at, err
 		}
+
 		valueAt := location{path: path, lines: []map[string]int{rebase(input.lines, path)}}
 		if err := parameter.check(input.root, valueAt, 1); err != nil {
 			return nil, at, err
 		}
+
 		setPath(local, keys, input.root)
 		// The value's nodes sit at the parameter's path in the document.
 		from := location{path: at.path, lines: []map[string]int{rebase(input.lines, at.keys(keys).path), at.lines[0]}}
+
 		return local, from, nil
 	})
 }
@@ -227,22 +255,29 @@ func (s *Source) EditParameter(selector ucs.Selector, path string, data []byte, 
 // neither a sequence element nor a mapping.
 func parameterAt(fields map[string]field, steps []propertypath.Step, path string) (field, []string, error) {
 	keys := make([]string, 0, len(steps))
+
 	var parameter field
+
 	for _, step := range steps {
 		if step.Indexed {
 			return field{}, nil, invalid(path, 0, nil, "sequence elements cannot be updated independently")
 		}
+
 		var ok bool
+
 		parameter, ok = fields[step.Key]
 		if !ok {
 			return field{}, nil, invalid(path, 0, nil, "unknown parameter")
 		}
+
 		keys = append(keys, step.Key)
 		fields = parameter.children
 	}
+
 	if parameter.kind == "object" {
 		return field{}, nil, invalid(path, 0, nil, "addresses a mapping; use local import")
 	}
+
 	return parameter, keys, nil
 }
 
@@ -250,45 +285,56 @@ func (s *Source) editLocal(selector ucs.Selector, allows func(string) bool, appl
 	if err := s.validateSelector(selector); err != nil {
 		return nil, err
 	}
+
 	doc, err := decode(s.raw)
 	if err != nil {
 		return nil, err
 	}
+
 	root, err := object(doc.root, doc.at())
 	if err != nil {
 		return nil, err
 	}
+
 	fields, _, err := parseFields(root["schema"], doc.at().key("schema"))
 	if err != nil {
 		return nil, err
 	}
+
 	path := overridePath(selector)
 	at := doc.at().keys(path)
+
 	local := mappingAt(root, path)
 	if local == nil {
 		local = make(map[string]any)
 	}
+
 	updated, from, err := apply(fields, local, at)
 	if err != nil {
 		return nil, err
 	}
+
 	if err := (field{kind: "object", children: fields}).check(updated, from, 1); err != nil {
 		return nil, err
 	}
+
 	classes := changedClasses(fields, explicitOverrides(s.values, selector), updated)
 	if len(classes) == 0 {
 		return nil, nil
 	}
+
 	for _, class := range slices.Sorted(maps.Keys(classes)) {
 		if allows == nil || !allows(class) {
 			return nil, ErrPatchDenied
 		}
 	}
+
 	if len(updated) == 0 {
 		unsetPath(root, path)
 	} else {
 		setPath(root, path, updated)
 	}
+
 	return EncodeDocument(root)
 }
 
@@ -297,6 +343,7 @@ func overridePath(s ucs.Selector) []string {
 	if s.DC != "" {
 		path = append(path, "dcs", s.DC)
 	}
+
 	switch {
 	case s.Host != "":
 		return append(path, "hosts", s.Zone, s.Host)
@@ -313,6 +360,7 @@ func mappingAt(root map[string]any, path []string) map[string]any {
 	for _, key := range path {
 		root, _ = root[key].(map[string]any)
 	}
+
 	return root
 }
 
@@ -323,8 +371,10 @@ func setPath(root map[string]any, path []string, value any) {
 			child = make(map[string]any)
 			root[key] = child
 		}
+
 		root = child
 	}
+
 	root[path[len(path)-1]] = value
 }
 
@@ -333,8 +383,10 @@ func unsetPath(root map[string]any, path []string) {
 		delete(root, path[0])
 		return
 	}
+
 	if child, ok := root[path[0]].(map[string]any); ok {
 		unsetPath(child, path[1:])
+
 		if len(child) == 0 {
 			delete(root, path[0])
 		}

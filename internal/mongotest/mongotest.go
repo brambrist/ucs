@@ -64,36 +64,47 @@ func Monitor(monitor *event.CommandMonitor) Option {
 // primary. Options are applied on top of the connection string.
 func Connect(t testing.TB, configure ...Option) *mongo.Client {
 	t.Helper()
+
 	uri := os.Getenv(uriEnv)
 	if uri == "" {
 		t.Skip("set " + uriEnv + " to run integration tests against a MongoDB replica set; see test/README.md")
 	}
+
 	opts, err := clientOptions(uri, configure)
 	if err != nil {
 		t.Fatalf("mongotest: %s: %v", uriEnv, err)
 	}
+
 	ctx, cancel := context.WithTimeout(t.Context(), primaryTimeout)
 	err = ensurePrimary(ctx, uri, opts)
+
 	cancel()
+
 	if err != nil {
 		t.Fatalf("mongotest: replica set at %s: %v (start one with `make mongo-up`; see test/README.md)", strings.Join(opts.Hosts, ", "), err)
 	}
+
 	client, err := mongo.Connect(opts)
 	if err != nil {
 		t.Fatalf("mongotest: connect to %s: %v", strings.Join(opts.Hosts, ", "), err)
 	}
+
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
 		defer cancel()
+
 		if err := client.Disconnect(ctx); err != nil {
 			t.Errorf("mongotest: disconnect from %s: %v", strings.Join(opts.Hosts, ", "), err)
 		}
 	})
+
 	ctx, cancel = context.WithTimeout(t.Context(), connectTimeout)
 	defer cancel()
+
 	if err := client.Ping(ctx, readpref.Primary()); err != nil {
 		t.Fatalf("mongotest: reach the primary at %s: %v", strings.Join(opts.Hosts, ", "), err)
 	}
+
 	return client
 }
 
@@ -102,14 +113,18 @@ func Connect(t testing.TB, configure ...Option) *mongo.Client {
 // parallel never share state.
 func Database(t testing.TB, client *mongo.Client, prefix string) *mongo.Database {
 	t.Helper()
+
 	db := client.Database(prefix + "_" + bson.NewObjectID().Hex())
+
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
 		defer cancel()
+
 		if err := db.Drop(ctx); err != nil {
 			t.Errorf("mongotest: drop %s: %v", db.Name(), err)
 		}
 	})
+
 	return db
 }
 
@@ -126,9 +141,11 @@ func clientOptions(uri string, configure []Option) (*options.ClientOptions, erro
 	for _, option := range configure {
 		option(opts)
 	}
+
 	if err := opts.Validate(); err != nil {
 		return nil, err
 	}
+
 	return opts, nil
 }
 
@@ -140,6 +157,7 @@ func ensurePrimary(ctx context.Context, uri string, opts *options.ClientOptions)
 	if strings.HasPrefix(uri, "mongodb+srv://") {
 		return nil // A discovered cluster is already initiated, and direct connections reject SRV URIs.
 	}
+
 	name, host := defaultSetName, opts.Hosts[0]
 	if opts.ReplicaSet != nil && *opts.ReplicaSet != "" {
 		name = *opts.ReplicaSet
@@ -151,13 +169,17 @@ func ensurePrimary(ctx context.Context, uri string, opts *options.ClientOptions)
 	if err != nil {
 		return err
 	}
+
 	shutdown, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
 	defer cancel()
 	defer func() { _ = probe.Disconnect(shutdown) }()
+
 	admin := probe.Database("admin")
 	hello := func(ctx context.Context) (replicaSetState, error) {
 		var state replicaSetState
+
 		err := admin.RunCommand(ctx, bson.D{{Key: "hello", Value: 1}}).Decode(&state)
+
 		return state, err
 	}
 	initiate := func(ctx context.Context) error {
@@ -167,8 +189,10 @@ func ensurePrimary(ctx context.Context, uri string, opts *options.ClientOptions)
 		if alreadyInitialized(err) {
 			return nil
 		}
+
 		return err
 	}
+
 	return awaitPrimary(ctx, name, hello, initiate, pollInterval)
 }
 
@@ -179,6 +203,7 @@ func member(host string) string {
 	if err != nil || port == "" {
 		port = "27017"
 	}
+
 	return net.JoinHostPort("localhost", port)
 }
 
@@ -202,23 +227,28 @@ func awaitPrimary(ctx context.Context, name string, hello func(context.Context) 
 	if err != nil {
 		return fmt.Errorf("hello: %w", err)
 	}
+
 	if state.SetName == "" {
 		if err := initiate(ctx); err != nil {
 			return fmt.Errorf("initiate replica set: %w", err)
 		}
 	}
+
 	for {
 		if state.SetName != "" && state.SetName != name {
 			return fmt.Errorf("the server belongs to replica set %q, but the connection string names %q", state.SetName, name)
 		}
+
 		if state.SetName == name && state.IsWritablePrimary {
 			return nil
 		}
+
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("waiting for a writable primary: %w", ctx.Err())
 		case <-time.After(poll):
 		}
+
 		if state, err = hello(ctx); err != nil {
 			return fmt.Errorf("hello: %w", err)
 		}

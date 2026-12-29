@@ -41,9 +41,11 @@ func (e *etagMemo) of(snapshot ucs.Snapshot) string {
 	if etag, ok := e.seen[snapshot.Revision][string(snapshot.YAML)]; ok {
 		return etag
 	}
+
 	etag := fmt.Sprintf("\"r%d-%x\"", snapshot.Revision, sha256.Sum256(snapshot.YAML))
 	e.remember(snapshot.Revision, string(snapshot.YAML), etag)
 	e.hashed++
+
 	return etag
 }
 
@@ -51,10 +53,12 @@ func (e *etagMemo) of(snapshot ucs.Snapshot) string {
 func (e *etagMemo) held() int {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+
 	var n int
 	for _, revision := range e.seen {
 		n += len(revision)
 	}
+
 	return n
 }
 
@@ -65,18 +69,23 @@ func (e *etagMemo) remember(revision uint64, yaml, etag string) {
 	if limit == 0 {
 		limit = maxMemoBytes
 	}
+
 	if _, memoized := e.seen[revision][yaml]; !memoized {
 		if e.bytes+len(yaml) > limit {
 			clear(e.seen)
 			e.bytes = 0
 		}
+
 		e.bytes += len(yaml)
 	}
+
 	if e.seen == nil {
 		e.seen = map[uint64]map[string]string{}
 	}
+
 	if e.seen[revision] == nil {
 		e.seen[revision] = map[string]string{}
 	}
+
 	e.seen[revision][yaml] = etag
 }

@@ -16,11 +16,13 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
 	err := cli.Run(ctx, os.Args[1:], os.Getenv, cli.Streams{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr})
 	if err != nil {
 		// Nothing can be done about a failed write to stderr: the exit code
 		// still reports the failure.
 		_, _ = fmt.Fprintln(os.Stderr, "ucsctl:", err)
+
 		os.Exit(1)
 	}
 }

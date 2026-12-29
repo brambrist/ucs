@@ -27,6 +27,7 @@ func discardStreams() Streams {
 // successfully; an unknown flag reports its real message on stderr.
 func TestRunHelp(t *testing.T) {
 	t.Parallel()
+
 	for _, test := range []struct {
 		name   string
 		args   []string
@@ -42,15 +43,18 @@ func TestRunHelp(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+
 			var out output
 			if err := Run(t.Context(), test.args, fixedEnv(nil), out.streams(nil)); err != nil {
 				t.Fatalf("Run() = %v, want nil", err)
 			}
+
 			for _, want := range test.stdout {
 				if !strings.Contains(out.stdout.String(), want) {
 					t.Errorf("stdout = %q, want it to contain %q", out.stdout.String(), want)
 				}
 			}
+
 			if out.stderr.Len() != 0 {
 				t.Fatalf("stderr = %q, want nothing for help", out.stderr.String())
 			}
@@ -62,6 +66,7 @@ func TestRunHelp(t *testing.T) {
 // command's usage on stderr; stdout stays clean for data.
 func TestRunFlagErrors(t *testing.T) {
 	t.Parallel()
+
 	for _, test := range []struct {
 		name, want string
 		args       []string
@@ -75,14 +80,18 @@ func TestRunFlagErrors(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+
 			var out output
+
 			err := Run(t.Context(), test.args, fixedEnv(nil), out.streams(nil))
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("Run() = %v, want an error containing %q", err, test.want)
 			}
+
 			if out.stdout.Len() != 0 {
 				t.Fatalf("stdout = %q, want nothing for a failed command", out.stdout.String())
 			}
+
 			if strings.HasPrefix(test.name, "unknown flag") || strings.HasPrefix(test.name, "malformed") {
 				if !strings.Contains(out.stderr.String(), "Usage of ") || !strings.Contains(out.stderr.String(), test.want[strings.Index(test.want, ":")+2:]) {
 					t.Fatalf("stderr = %q, want the flag message and the command's usage", out.stderr.String())
@@ -95,7 +104,9 @@ func TestRunFlagErrors(t *testing.T) {
 // The single operand may sit before the flags, after them, or between them.
 func TestParseOperand(t *testing.T) {
 	t.Parallel()
+
 	newFlags := func() *flag.FlagSet { return flag.NewFlagSet("upload", flag.ContinueOnError) }
+
 	for _, test := range []struct {
 		name    string
 		args    []string
@@ -113,10 +124,12 @@ func TestParseOperand(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+
 			command := &command{name: "upload", streams: discardStreams()}
 			flags := newFlags()
 			flags.Bool("create", false, "create a missing application")
 			flags.String("if-match", "", "expected source revision ETag")
+
 			operand, err := command.parseOperand(flags, test.args)
 			switch {
 			case test.want != "":
@@ -134,10 +147,12 @@ func TestParseOperand(t *testing.T) {
 // request is made, so no server is needed.
 func TestUploadPreconditions(t *testing.T) {
 	t.Parallel()
+
 	sourcePath := filepath.Join(t.TempDir(), "checkout.yaml")
 	if err := os.WriteFile(sourcePath, checkoutFixture(t), 0o600); err != nil {
 		t.Fatal(err)
 	}
+
 	for _, test := range []struct {
 		name string
 		args []string
@@ -154,6 +169,7 @@ func TestUploadPreconditions(t *testing.T) {
 				if err := os.WriteFile(path, []byte("application: [unclosed"), 0o600); err != nil {
 					t.Fatal(err)
 				}
+
 				return []string{"upload", "--create", path}
 			}(),
 		},
@@ -164,12 +180,14 @@ func TestUploadPreconditions(t *testing.T) {
 				if err := os.WriteFile(path, bytes.Replace(checkoutFixture(t), []byte("application: checkout"), []byte("application: a/b"), 1), 0o600); err != nil {
 					t.Fatal(err)
 				}
+
 				return []string{"upload", "--create", path}
 			}(),
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+
 			err := Run(t.Context(), test.args, fixedEnv(nil), discardStreams())
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("Run() = %v, want an error containing %q", err, test.want)
@@ -181,6 +199,7 @@ func TestUploadPreconditions(t *testing.T) {
 // --revision selects one retained revision, and only a positive one.
 func TestDownloadRevisionValidation(t *testing.T) {
 	t.Parallel()
+
 	for _, test := range []struct {
 		name string
 		args []string
@@ -194,6 +213,7 @@ func TestDownloadRevisionValidation(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+
 			err := Run(t.Context(), test.args, fixedEnv(nil), discardStreams())
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("Run() = %v, want an error containing %q", err, test.want)

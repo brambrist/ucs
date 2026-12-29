@@ -85,6 +85,7 @@ func SnapshotRevision(number int64) (uint64, error) {
 	if number < 1 {
 		return 0, fmt.Errorf("stored revision number %d is not positive", number)
 	}
+
 	return uint64(number), nil
 }
 
@@ -146,6 +147,7 @@ func NewRepository(db Transactions, retention int64, timeout time.Duration) (*Re
 	if db == nil || retention < 1 || timeout <= 0 {
 		return nil, errors.New("transactions, positive retention and a timeout are required")
 	}
+
 	return &Repository{db: db, keep: retention, timeout: timeout}, nil
 }
 
@@ -177,18 +179,22 @@ func (m Mutation) validate() error {
 	if m.Application == "" || m.Actor == "" {
 		return errors.New("application and actor are required")
 	}
+
 	if (m.Operation == Create && m.Expected != 0) || (m.Operation != Create && m.Expected < 1) {
 		return errors.New("invalid revision precondition")
 	}
+
 	if (m.Operation == Rollback && m.Target < 1) || (m.Operation != Rollback && m.Target != 0) {
 		return errors.New("invalid rollback target")
 	}
+
 	switch m.Operation {
 	case Create, Update:
 		src, err := source.Parse(m.YAML, 0)
 		if err != nil {
 			return err
 		}
+
 		if src.Application() != m.Application {
 			return errors.New("source application differs from mutation application")
 		}
@@ -199,6 +205,7 @@ func (m Mutation) validate() error {
 	default:
 		return fmt.Errorf("unknown operation %q", m.Operation)
 	}
+
 	return nil
 }
 
@@ -211,19 +218,25 @@ func (m Mutation) validate() error {
 func (r *Repository) Publish(ctx context.Context, m Mutation) (int64, error) {
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
+
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
+
 	if err := m.validate(); err != nil {
 		return 0, err
 	}
+
 	at := time.Now().UTC()
+
 	var candidate Revision
+
 	err := r.db.WithinTransaction(ctx, func(tx Transaction) error {
 		head, err := tx.Head(m.Application)
 		if err != nil {
 			return err
 		}
+
 		if m.Operation == Create {
 			if head.Number != 0 && !head.Deleted {
 				return ErrConflict
@@ -231,37 +244,46 @@ func (r *Repository) Publish(ctx context.Context, m Mutation) (int64, error) {
 		} else if head.Deleted || head.Number != m.Expected {
 			return ErrConflict
 		}
+
 		if head.Number == math.MaxInt64 {
 			return errors.New("revision numbers exhausted")
 		}
+
 		next := Revision{Application: m.Application, Number: head.Number + 1, Deleted: m.Operation == Delete, YAML: m.YAML, Actor: m.Actor, Operation: string(m.Operation), CreatedAt: at, RollbackFrom: m.Target}
 		if m.Operation == Rollback {
 			prev, err := tx.Revision(m.Application, m.Target)
 			if err != nil {
 				return err
 			}
+
 			if prev.Deleted {
 				return ErrTombstone
 			}
+
 			next.YAML = prev.YAML
 		}
+
 		candidate = next
 		if err := tx.AdvanceHead(m.Application, head.Number, Head{Number: next.Number, Deleted: next.Deleted}); err != nil {
 			return err
 		}
+
 		if err := tx.InsertRevision(next); err != nil {
 			return err
 		}
+
 		if cutoff := next.Number - r.keep; cutoff > 0 {
 			if err := tx.PruneThrough(m.Application, cutoff); err != nil {
 				return err
 			}
 		}
+
 		return nil
 	})
 	if err != nil {
 		return 0, unconfirmed(candidate.Number, err)
 	}
+
 	return candidate.Number, nil
 }
 
@@ -271,6 +293,7 @@ func unconfirmed(number int64, err error) error {
 	if !errors.Is(err, ErrCommitIndeterminate) {
 		return err
 	}
+
 	return &IndeterminateCommit{Revision: number, Err: err}
 }
 
@@ -284,6 +307,7 @@ func (r *Repository) Version(ctx context.Context, app string, number int64) (Rev
 	if number < 1 {
 		return Revision{}, ErrMissing
 	}
+
 	return r.read(ctx, app, number)
 }
 
@@ -291,25 +315,32 @@ func (r *Repository) Version(ctx context.Context, app string, number int64) (Rev
 func (r *Repository) ListVersions(ctx context.Context, app string) ([]RevisionMetadata, error) {
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
+
 	var versions []RevisionMetadata
+
 	err := r.db.WithinTransaction(ctx, func(tx Transaction) error {
 		var err error
+
 		versions, err = tx.ListRevisions(app)
 		if err == nil && len(versions) == 0 {
 			return ErrMissing
 		}
+
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
+
 	return versions, nil
 }
 
 func (r *Repository) read(ctx context.Context, app string, number int64) (Revision, error) {
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
+
 	var result Revision
+
 	err := r.db.WithinTransaction(ctx, func(tx Transaction) error {
 		target := number
 		if target == 0 {
@@ -317,25 +348,31 @@ func (r *Repository) read(ctx context.Context, app string, number int64) (Revisi
 			if err != nil {
 				return err
 			}
+
 			if h.Number == 0 || h.Deleted {
 				return ErrMissing
 			}
+
 			target = h.Number
 		}
+
 		read := tx.Revision
 		if current, ok := tx.(interface {
 			CurrentRevision(string, int64) (Revision, error)
 		}); number == 0 && ok {
 			read = current.CurrentRevision
 		}
+
 		v, err := read(app, target)
 		if err == nil {
 			result = v
 		}
+
 		return err
 	})
 	if err != nil {
 		return Revision{}, err
 	}
+
 	return result, nil
 }

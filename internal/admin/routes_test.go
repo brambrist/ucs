@@ -25,6 +25,7 @@ func credentialOf(route Route) string {
 	case CredentialRestore:
 		return restoreFixture
 	}
+
 	return ""
 }
 
@@ -32,12 +33,15 @@ func credentialOf(route Route) string {
 // route, or with none when route has no credential.
 func send(t *testing.T, handler http.Handler, route Route, method string) *httptest.ResponseRecorder {
 	t.Helper()
+
 	req := httptest.NewRequestWithContext(t.Context(), method, concretePath(route.Pattern), nil)
 	if token := credentialOf(route); token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
+
 	resp := httptest.NewRecorder()
 	handler.ServeHTTP(resp, req)
+
 	return resp
 }
 
@@ -51,15 +55,18 @@ func served(resp *httptest.ResponseRecorder) bool {
 // configured and the fixture at revision 1.
 func everyRoute(t *testing.T) http.Handler {
 	t.Helper()
+
 	repo := &fakeStore{}
 	if _, err := repo.Publish(t.Context(), store.Mutation{
 		Application: "checkout", Actor: "fixture", Operation: store.Create, YAML: checkout(t),
 	}); err != nil {
 		t.Fatal(err)
 	}
+
 	mux := http.NewServeMux()
 	RegisterSourceRoutes(mux, fullSource(repo))
 	RegisterArchiveRoutes(mux, ArchiveOptions{Store: &fakeArchive{}, BackupToken: backupFixture, RestoreToken: restoreFixture})
+
 	return mux
 }
 
@@ -72,25 +79,31 @@ func TestRoutesAreServed(t *testing.T) {
 	t.Parallel()
 	mux := everyRoute(t)
 	others := []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}
+
 	for _, route := range Routes() {
 		t.Run(route.Key(), func(t *testing.T) {
 			t.Parallel()
+
 			if resp := send(t, mux, route, route.Method); !served(resp) {
 				t.Errorf("%s = %d, want the route served; body = %q", route.Key(), resp.Code, resp.Body.String())
 			}
+
 			if route.Method == http.MethodGet {
 				if resp := send(t, mux, route, http.MethodHead); !served(resp) {
 					t.Errorf("HEAD %s = %d, want the headers of the GET", route.Pattern, resp.Code)
 				}
 			}
+
 			for _, method := range others {
 				if method == route.Method {
 					continue
 				}
+
 				resp := send(t, mux, route, method)
 				if resp.Code != http.StatusMethodNotAllowed || !strings.Contains(resp.Header().Get("Allow"), route.Method) {
 					t.Errorf("%s %s = %d with Allow %q, want 405 allowing %s", method, route.Pattern, resp.Code, resp.Header().Get("Allow"), route.Method)
 				}
+
 				return
 			}
 		})
@@ -101,19 +114,23 @@ func TestRoutesAreServed(t *testing.T) {
 // credential, and the count is the 15 source routes and the 2 archive routes.
 func TestRoutesTable(t *testing.T) {
 	t.Parallel()
+
 	seen := map[string]bool{}
 	for _, route := range Routes() {
 		if seen[route.Key()] {
 			t.Errorf("%s is listed twice", route.Key())
 		}
+
 		seen[route.Key()] = true
 		if route.Description == "" || route.Credential == "" {
 			t.Errorf("%+v lacks a description or a credential", route)
 		}
+
 		if route.Scoped && route.Credential != CredentialAdmin {
 			t.Errorf("%+v: only a source route can be reachable by a scoped operator", route)
 		}
 	}
+
 	if len(seen) != 17 {
 		t.Errorf("Routes() lists %d routes, want 15 source routes and 2 archive routes", len(seen))
 	}
@@ -125,12 +142,15 @@ func TestRoutesTable(t *testing.T) {
 // authenticate anyone, answers 401.
 func TestRoutesFollowCredentials(t *testing.T) {
 	t.Parallel()
+
 	unauthenticated := http.NewServeMux()
 	RegisterSourceRoutes(unauthenticated, SourceOptions{})
 	RegisterArchiveRoutes(unauthenticated, ArchiveOptions{Store: &fakeArchive{}, BackupToken: backupFixture, RestoreToken: restoreFixture})
+
 	absent := http.NewServeMux()
 	RegisterSourceRoutes(absent, fullSource(&fakeStore{}))
 	RegisterArchiveRoutes(absent, ArchiveOptions{Store: &fakeArchive{}})
+
 	for _, route := range Routes() {
 		switch route.Credential {
 		case CredentialAdmin:
@@ -149,14 +169,18 @@ func TestRoutesFollowCredentials(t *testing.T) {
 // narrowed to override grants; every other source route stops it with 403.
 func TestRoutesScopeOfOperator(t *testing.T) {
 	t.Parallel()
+
 	mux := http.NewServeMux()
 	RegisterSourceRoutes(mux, ungranted(&fakeStore{}))
+
 	for _, route := range Routes() {
 		if route.Credential != CredentialAdmin {
 			continue
 		}
+
 		t.Run(route.Key(), func(t *testing.T) {
 			t.Parallel()
+
 			resp := send(t, mux, route, route.Method)
 			if forbidden := resp.Code == http.StatusForbidden; forbidden == route.Scoped {
 				t.Errorf("%s = %d for an operator without grants, want 403 exactly when Scoped is unset (%v); body = %q",

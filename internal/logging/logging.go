@@ -12,6 +12,8 @@ func New(output io.Writer, component string, level slog.Level) *slog.Logger {
 	if output == nil {
 		output = io.Discard
 	}
+
 	handler := slog.NewJSONHandler(output, &slog.HandlerOptions{Level: level})
+
 	return slog.New(handler).With("component", component)
 }

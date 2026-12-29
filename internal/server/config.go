@@ -54,6 +54,7 @@ func parseServerConfig(args []string, getenv func(string) string, stdout, stderr
 	if err != nil {
 		return nil, err
 	}
+
 	config := &serverConfig{
 		uri: getenv("UCS_MONGO_URI"), database: flags.database, address: flags.listen,
 		certFile: flags.tlsCert, keyFile: flags.tlsKey, retention: flags.retention,
@@ -61,26 +62,33 @@ func parseServerConfig(args []string, getenv func(string) string, stdout, stderr
 	if config.uri == "" || config.database == "" {
 		return nil, errors.New("set UCS_MONGO_URI and specify a database")
 	}
+
 	if config.policy, err = flags.policy.Normalized(); err != nil {
 		return nil, fmt.Errorf("--read-* flags: %w", err)
 	}
+
 	if err := config.readCredential(getenv, flags); err != nil {
 		return nil, err
 	}
+
 	if err := config.sourceAdministration(getenv, flags); err != nil {
 		return nil, err
 	}
+
 	if err := config.archiveCredentials(getenv); err != nil {
 		return nil, err
 	}
+
 	if err := config.listener(); err != nil {
 		return nil, err
 	}
+
 	return config, nil
 }
 
 func parseServerFlags(args []string, stdout, stderr io.Writer) (*serverFlags, error) {
 	var f serverFlags
+
 	defaults := ucs.DefaultReadPolicy()
 	flags := newFlags("server", "  ucsd server [flags]")
 	flags.StringVar(&f.listen, "listen", "127.0.0.1:8080", "HTTP listen address")
@@ -99,12 +107,15 @@ func parseServerFlags(args []string, stdout, stderr io.Writer) (*serverFlags, er
 	flags.DurationVar(&f.policy.Timeout, "read-timeout", defaults.Timeout, "total read deadline")
 	flags.DurationVar(&f.policy.AttemptTimeout, "read-attempt-timeout", defaults.AttemptTimeout, "deadline per read attempt")
 	flags.IntVar(&f.policy.MaxAttempts, "read-max-attempts", defaults.MaxAttempts, "maximum attempts per read")
+
 	if err := parseFlags(flags, args, stdout, stderr); err != nil {
 		return nil, err
 	}
+
 	if flags.NArg() != 0 {
 		return nil, errors.New("unexpected server arguments")
 	}
+
 	return &f, nil
 }
 
@@ -116,35 +127,43 @@ func (c *serverConfig) readCredential(getenv func(string) string, f *serverFlags
 	if token == "" && all == "" {
 		return errors.New("set UCS_READ_ALL_TOKEN for all selectors or UCS_READ_TOKEN for scoped access")
 	}
+
 	for _, credential := range [][2]string{{"UCS_READ_TOKEN", token}, {"UCS_READ_ALL_TOKEN", all}} {
 		if err := tokenWithoutWhitespace(credential[0], credential[1]); err != nil {
 			return err
 		}
 	}
+
 	switch {
 	case all != "":
 		if token != "" || f.readSelectors != "" || f.scope != (ucs.Selector{}) {
 			return errors.New("UCS_READ_ALL_TOKEN cannot be combined with UCS_READ_TOKEN or selector flags")
 		}
+
 		c.token = all
 	case f.readSelectors != "":
 		if f.scope != (ucs.Selector{}) {
 			return errors.New("read-selectors cannot be combined with application, dc, zone or host")
 		}
+
 		scopes, err := readSelectorGrants(f.readSelectors)
 		if err != nil {
 			return err
 		}
+
 		c.token, c.scopes = token, scopes
 	default:
 		if f.scope == (ucs.Selector{}) {
 			return errors.New("UCS_READ_TOKEN requires --application or --read-selectors; use UCS_READ_ALL_TOKEN for all selectors")
 		}
+
 		if err := f.scope.Validate(); err != nil {
 			return err
 		}
+
 		c.token, c.scopes = token, map[ucs.Selector]struct{}{f.scope: {}}
 	}
+
 	return nil
 }
 
@@ -157,21 +176,26 @@ func (c *serverConfig) sourceAdministration(getenv func(string) string, f *serve
 	if err := tokenWithoutWhitespace("UCS_ADMIN_TOKEN", token); err != nil {
 		return err
 	}
+
 	if token == "" && f.adminApplication == "" && f.adminActor == "" && f.adminGrants == "" {
 		return nil
 	}
+
 	if token == "" || token == c.token || !validApplication(f.adminApplication) ||
 		strings.TrimSpace(f.adminActor) == "" || f.retention < 1 {
 		return errors.New("source administration requires a distinct UCS_ADMIN_TOKEN, an application, an actor and positive retention")
 	}
+
 	grants, err := overrideGrants(f.adminGrants)
 	if err != nil {
 		return err
 	}
+
 	c.source = admin.SourceOptions{
 		Application: f.adminApplication, Actor: f.adminActor, Token: token,
 		FullSource: f.adminGrants == "", Grants: grants,
 	}
+
 	return nil
 }
 
@@ -185,15 +209,19 @@ func (c *serverConfig) archiveCredentials(getenv func(string) string) error {
 	); err != nil {
 		return err
 	}
+
 	for _, archiveToken := range []string{backup, restore} {
 		if archiveToken != "" && (archiveToken == c.token || archiveToken == c.source.Token) {
 			return errors.New("archive operator credentials must be distinct from workload and source credentials")
 		}
 	}
+
 	if backup != "" && backup == restore {
 		return errors.New("backup and restore require distinct operator credentials")
 	}
+
 	c.archive = admin.ArchiveOptions{BackupToken: backup, RestoreToken: restore}
+
 	return nil
 }
 
@@ -204,12 +232,15 @@ func (c *serverConfig) listener() error {
 	if err != nil {
 		return fmt.Errorf("listen address %q: %w", c.address, err)
 	}
+
 	if (c.certFile == "") != (c.keyFile == "") {
 		return errors.New("both TLS certificate and key are required")
 	}
+
 	if c.certFile == "" && !net.ParseIP(host).IsLoopback() {
 		return errors.New("TLS required outside a numeric loopback address")
 	}
+
 	return nil
 }
 
@@ -227,20 +258,25 @@ func (c *serverConfig) handler(storage storageBackend, reader serverReader) (htt
 	if c.source.Token == "" && c.archive.BackupToken == "" && c.archive.RestoreToken == "" {
 		return reads, nil
 	}
+
 	mux := http.NewServeMux()
+
 	if c.source.Token != "" {
 		repo, err := store.NewRepository(storage, c.retention, publishTimeout)
 		if err != nil {
 			return nil, fmt.Errorf("create revision repository: %w", err)
 		}
+
 		sourceOptions := c.source
 		sourceOptions.Repo = repo
 		admin.RegisterSourceRoutes(mux, sourceOptions)
 	}
+
 	archiveOptions := c.archive
 	archiveOptions.Store = storage
 	admin.RegisterArchiveRoutes(mux, archiveOptions)
 	mux.Handle("/", reads)
+
 	return mux, nil
 }
 
@@ -252,15 +288,19 @@ func readJSONArray[E any](path, what string) ([]E, error) {
 		return nil, fmt.Errorf("open %s: %w", what, err)
 	}
 	defer func() { _ = file.Close() }()
+
 	decoder := json.NewDecoder(file)
 	decoder.DisallowUnknownFields()
+
 	var items []E
 	if err := decoder.Decode(&items); err != nil || items == nil {
 		return nil, fmt.Errorf("%s must be a JSON array", what)
 	}
+
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		return nil, fmt.Errorf("unexpected data after %s", what)
 	}
+
 	return items, nil
 }
 
@@ -271,6 +311,7 @@ func tokenWithoutWhitespace(name, token string) error {
 	if token != "" && strings.ContainsAny(token, " \t\r\n") {
 		return fmt.Errorf("%s must not contain whitespace", name)
 	}
+
 	return nil
 }
 
@@ -286,14 +327,17 @@ func overrideGrants(path string) ([]admin.OverrideGrant, error) {
 	if path == "" {
 		return nil, nil
 	}
+
 	grants, err := readJSONArray[admin.OverrideGrant](path, "override grants")
 	if err != nil {
 		return nil, err
 	}
+
 	for i, grant := range grants {
 		if err := grant.Validate(); err != nil {
 			return nil, fmt.Errorf("override grant %d: %w", i, err)
 		}
 	}
+
 	return grants, nil
 }

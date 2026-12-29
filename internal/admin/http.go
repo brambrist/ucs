@@ -156,14 +156,17 @@ func (s *sourceRoutes) handleWrite(allowScoped bool, handle http.HandlerFunc) ht
 func (s *sourceRoutes) authorize(allowScoped bool, handle http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
+
 		if !requireToken(w, r, s.credential) {
 			return
 		}
+
 		app := r.PathValue("app")
 		if (app != "" && app != s.opts.Application) || (!s.opts.FullSource && !allowScoped) {
 			http.Error(w, "operation outside credential scope", http.StatusForbidden)
 			return
 		}
+
 		handle(w, r)
 	}
 }
@@ -183,9 +186,11 @@ func (s *sourceRoutes) currentAt(ctx context.Context, revision int64) (store.Rev
 	if revision == 0 {
 		return current, err
 	}
+
 	if errors.Is(err, store.ErrMissing) || (err == nil && current.Number != revision) {
 		return store.Revision{}, store.ErrConflict
 	}
+
 	return current, err
 }
 
@@ -205,9 +210,11 @@ func (s *sourceRoutes) publish(w http.ResponseWriter, r *http.Request, p publica
 		s.writePublishError(w, err)
 		return
 	}
+
 	if p.location != "" {
 		w.Header().Set("Location", p.location)
 	}
+
 	w.Header().Set("ETag", revisionETag(next))
 	w.WriteHeader(p.status)
 }
@@ -243,10 +250,12 @@ func (s *sourceRoutes) writePublishError(w http.ResponseWriter, err error) {
 // storage reported it.
 func indeterminateMessage(err error) string {
 	message := "commit outcome unknown; re-read the head before retrying"
+
 	var commit *store.IndeterminateCommit
 	if errors.As(err, &commit) {
 		message += " (revision " + strconv.FormatInt(commit.Revision, 10) + " may be visible)"
 	}
+
 	return message
 }
 
@@ -270,6 +279,7 @@ func (s *sourceRoutes) writePreconditionError(w http.ResponseWriter, err error) 
 		http.Error(w, "revision precondition failed", http.StatusPreconditionFailed)
 		return
 	}
+
 	s.writeReadError(w, err)
 }
 
@@ -282,6 +292,7 @@ func (s *sourceRoutes) writeRejection(w http.ResponseWriter, err error, status i
 		http.Error(w, clientMessage(err), status)
 		return
 	}
+
 	logError(s.opts.Logger, "request rejected", err, "status", status)
 	http.Error(w, fallback, status)
 }
@@ -292,6 +303,7 @@ func (s *sourceRoutes) writeYAML(w http.ResponseWriter, revision int64, body []b
 		s.writeReadError(w, err)
 		return
 	}
+
 	w.Header().Set("Content-Type", "application/yaml")
 	w.Header().Set("ETag", revisionETag(revision))
 	_, _ = w.Write(body)
@@ -325,8 +337,10 @@ func requireToken(w http.ResponseWriter, r *http.Request, c credential) bool {
 	if c.presented(r) {
 		return true
 	}
+
 	w.Header().Set("WWW-Authenticate", "Bearer")
 	http.Error(w, "authentication required", http.StatusUnauthorized)
+
 	return false
 }
 
@@ -337,17 +351,22 @@ func requireToken(w http.ResponseWriter, r *http.Request, c credential) bool {
 func boundedWrite(w http.ResponseWriter, r *http.Request, logger *slog.Logger, handle http.HandlerFunc) {
 	deadline := time.Now().Add(writeDeadline)
 	controller := http.NewResponseController(w)
+
 	var failures []error
+
 	for _, extend := range []func(time.Time) error{controller.SetReadDeadline, controller.SetWriteDeadline} {
 		if err := extend(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
 			failures = append(failures, err)
 		}
 	}
+
 	if err := errors.Join(failures...); err != nil {
 		logError(logger, "could not extend the request deadlines", err)
 	}
+
 	ctx, cancel := context.WithDeadline(r.Context(), deadline)
 	defer cancel()
+
 	handle(w, r.WithContext(ctx))
 }
 
@@ -366,10 +385,12 @@ func clientMessage(err error) string {
 	if len(text) <= maxValidationBytes {
 		return text
 	}
+
 	end := maxValidationBytes
 	for !utf8.RuneStart(text[end]) {
 		end--
 	}
+
 	return text[:end]
 }
 
@@ -382,11 +403,13 @@ func readIfMatch(w http.ResponseWriter, r *http.Request) (int64, bool) {
 		http.Error(w, "If-Match is required", http.StatusPreconditionRequired)
 		return 0, false
 	}
+
 	revision, ok := parseRevisionETag(tags[0])
 	if len(tags) != 1 || !ok {
 		http.Error(w, "expected a revision ETag", http.StatusPreconditionFailed)
 		return 0, false
 	}
+
 	return revision, true
 }
 
@@ -400,8 +423,10 @@ func readSourceBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 		} else {
 			http.Error(w, "could not read source", http.StatusBadRequest)
 		}
+
 		return nil, false
 	}
+
 	return body, true
 }
 
@@ -427,6 +452,8 @@ func parseRevisionETag(tag string) (int64, bool) {
 	if len(tag) < len(`"r1"`) || tag[0] != '"' || tag[len(tag)-1] != '"' {
 		return 0, false
 	}
+
 	revision, err := strconv.ParseInt(tag[2:len(tag)-1], 10, 64)
+
 	return revision, err == nil && revision > 0 && tag == revisionETag(revision)
 }

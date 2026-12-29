@@ -62,8 +62,11 @@ func Run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		_, err := io.WriteString(stdout, usage)
 		return err
 	}
+
 	rest := args[1:]
+
 	var err error
+
 	switch args[0] {
 	case "agent":
 		err = runAgent(ctx, rest, getenv, stdout, stderr, logger)
@@ -74,9 +77,11 @@ func Run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	default:
 		return fmt.Errorf("unknown command %q; see ucsd --help", args[0])
 	}
+
 	if errors.Is(err, errHelp) {
 		return nil
 	}
+
 	return err
 }
 
@@ -93,6 +98,7 @@ func newFlags(command, synopsis string) *flag.FlagSet {
 		_, _ = fmt.Fprintf(flags.Output(), "Usage of ucsd %s:\n\n%s\nFlags:\n", command, synopsis)
 		flags.PrintDefaults()
 	}
+
 	return flags
 }
 
@@ -103,16 +109,20 @@ func newFlags(command, synopsis string) *flag.FlagSet {
 func parseFlags(flags *flag.FlagSet, args []string, stdout, stderr io.Writer) error {
 	var output bytes.Buffer
 	flags.SetOutput(&output)
+
 	err := flags.Parse(args)
 	if errors.Is(err, flag.ErrHelp) {
 		if _, err = output.WriteTo(stdout); err != nil {
 			return fmt.Errorf("print usage: %w", err)
 		}
+
 		return errHelp
 	}
+
 	if _, writeErr := output.WriteTo(stderr); writeErr != nil {
 		return errors.Join(err, writeErr)
 	}
+
 	return err
 }
 
@@ -165,25 +175,30 @@ func startServer(ctx context.Context, args []string, getenv func(string) string,
 	if err != nil {
 		return err
 	}
+
 	storage, err := deps.connect(config.uri, config.database)
 	if err != nil {
 		return fmt.Errorf("initialize MongoDB client: %w", err)
 	}
 	defer disconnect(storage, logger)
+
 	if config.writes() {
 		if err := setupStorage(ctx, storage); err != nil {
 			return err
 		}
 	}
+
 	reader, err := deps.warm(ctx, storage.Database(), embedded.Options{Policy: config.policy, Logger: logger})
 	if err != nil {
 		return fmt.Errorf("open MongoDB reader: %w", err)
 	}
 	defer reader.Close()
+
 	handler, err := config.handler(storage, reader)
 	if err != nil {
 		return err
 	}
+
 	return serve(ctx, config.address, config.certFile, config.keyFile, handler, config.policy.Timeout, logger)
 }
 
@@ -194,7 +209,9 @@ func connectStorage(uri, database string) (*mongoBackend, error) {
 	if err != nil {
 		return nil, err
 	}
+
 	db := client.Database(database)
+
 	return &mongoBackend{client: client, db: db, Adapter: driver.New(db)}, nil
 }
 
@@ -220,9 +237,11 @@ func warmReader(ctx context.Context, db *mongo.Database, opts embedded.Options) 
 func setupStorage(ctx context.Context, storage storageBackend) error {
 	setup, cancel := context.WithTimeout(ctx, setupTimeout)
 	defer cancel()
+
 	if err := storage.Setup(setup); err != nil {
 		return fmt.Errorf("initialize MongoDB storage: %w", err)
 	}
+
 	return nil
 }
 
@@ -231,6 +250,7 @@ func setupStorage(ctx context.Context, storage storageBackend) error {
 func disconnect(storage storageBackend, logger *slog.Logger) {
 	shutdown, cancel := context.WithTimeout(context.Background(), disconnectTimeout)
 	defer cancel()
+
 	if err := storage.Disconnect(shutdown); err != nil {
 		logger.Error("disconnect MongoDB client", "error", err)
 	}
@@ -240,25 +260,32 @@ func disconnect(storage storageBackend, logger *slog.Logger) {
 // connections within a bounded shutdown. A TLS certificate and key enable TLS.
 func serve(ctx context.Context, address, cert, key string, handler http.Handler, timeout time.Duration, logger *slog.Logger) error {
 	var listen net.ListenConfig
+
 	listener, err := listen.Listen(ctx, "tcp", address)
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", address, err)
 	}
+
 	defer func() { _ = listener.Close() }()
+
 	server := &http.Server{
 		Handler: handler, ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelError),
 		ReadHeaderTimeout: readHeaderTimeout, ReadTimeout: readTimeout,
 		WriteTimeout: timeout + writeMargin, IdleTimeout: idleTimeout,
 	}
 	finished := make(chan error, 1)
+
 	go func() {
 		if cert != "" {
 			finished <- server.ServeTLS(listener, cert, key)
 			return
 		}
+
 		finished <- server.Serve(listener)
 	}()
+
 	logger.Info("UCS listener started", "address", listener.Addr().String())
+
 	select {
 	case err := <-finished:
 		return fmt.Errorf("serve UCS: %w", err)
@@ -268,9 +295,11 @@ func serve(ctx context.Context, address, cert, key string, handler http.Handler,
 		// Shutdown drains the listeners and idle connections; Close only forces
 		// out any connection that is still active when the shutdown times out.
 		defer func() { _ = server.Close() }()
+
 		if err := server.Shutdown(shutdown); err != nil {
 			return fmt.Errorf("shutdown UCS listener: %w", err)
 		}
+
 		return nil
 	}
 }

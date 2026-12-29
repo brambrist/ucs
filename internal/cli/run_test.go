@@ -16,12 +16,16 @@ func fixedEnv(values map[string]string) func(string) string {
 // Every command must resolve the administration URL and its own credential
 // through getenv before it connects, so no server is needed.
 func TestRunRequiresCredentials(t *testing.T) {
-	const loopback = "http://127.0.0.1:1"
-	const credential = " to the operator bearer credential"
+	const (
+		loopback   = "http://127.0.0.1:1"
+		credential = " to the operator bearer credential"
+	)
+
 	sourcePath := filepath.Join(t.TempDir(), "checkout.yaml")
 	if err := os.WriteFile(sourcePath, checkoutFixture(t), 0o600); err != nil {
 		t.Fatal(err)
 	}
+
 	for _, test := range []struct {
 		name string
 		args []string

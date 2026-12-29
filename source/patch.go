@@ -45,28 +45,35 @@ func PatchOverrides(current, patch []byte, allows func(ucs.Selector, string) boo
 	if len(patch) > MaxSourceBytes {
 		return nil, fmt.Errorf("%w: patch exceeds %d bytes", ErrInvalidSource, MaxSourceBytes)
 	}
+
 	before, err := Parse(current, 0)
 	if err != nil {
 		return nil, err
 	}
+
 	root, fields, doc, err := decodeSource(current)
 	if err != nil {
 		return nil, err
 	}
+
 	changes, patchLines, err := decodePatch(patch, fields)
 	if err != nil {
 		return nil, err
 	}
+
 	overrides, _ := root["overrides"].(map[string]any)
 	root["overrides"] = mergePatch(overrides, changes)
 	at := location{path: "overrides", lines: []map[string]int{patchLines, doc.lines}}
+
 	changed, err := authorized(before, root["overrides"], at, fields, allows)
 	if err != nil {
 		return nil, err
 	}
+
 	if !changed {
 		return nil, nil
 	}
+
 	return replaceOverrides(current, root["overrides"])
 }
 
@@ -75,11 +82,14 @@ func decodeSource(data []byte) (map[string]any, map[string]field, document, erro
 	if err != nil {
 		return nil, nil, doc, err
 	}
+
 	root, err := object(doc.root, doc.at())
 	if err != nil {
 		return nil, nil, doc, err
 	}
+
 	fields, _, err := parseFields(root["schema"], doc.at().key("schema"))
+
 	return root, fields, doc, err
 }
 
@@ -91,20 +101,24 @@ func decodePatch(patch []byte, fields map[string]field) (map[string]any, map[str
 	if err != nil {
 		return nil, nil, fmt.Errorf("override patch: %w", err)
 	}
+
 	changes, err := object(change.root, change.at(), "global", "zones", "hosts", "dcs")
 	if err != nil {
 		return nil, nil, fmt.Errorf("override patch: %w", err)
 	}
+
 	for _, s := range applicationSections {
 		if err := validateOverridePatch(changes[s.name], s.depth, fields, change.at().key(s.name)); err != nil {
 			return nil, nil, fmt.Errorf("override patch: %w", err)
 		}
 	}
+
 	if raw, ok := changes["dcs"]; ok && raw != nil {
 		if err := validateDataCenterPatch(raw, fields, change.at().key("dcs")); err != nil {
 			return nil, nil, fmt.Errorf("override patch: %w", err)
 		}
 	}
+
 	return changes, rebase(change.lines, "overrides"), nil
 }
 
@@ -118,28 +132,36 @@ func authorized(before *Source, merged any, at location, fields map[string]field
 	if err != nil {
 		return false, err
 	}
+
 	var after resolver.Document
 	if err := parseOverrides(&after, fields, copied, at); err != nil {
 		return false, fmt.Errorf("override patch: %w", err)
 	}
+
 	var selectors []ucs.Selector
 	for _, state := range []*Source{before, {application: before.application, values: after}} {
 		selectors = append(selectors, state.Selectors()...)
 	}
+
 	slices.SortFunc(selectors, compareSelectors)
+
 	changed := false
+
 	for _, selector := range slices.CompactFunc(selectors, func(a, b ucs.Selector) bool { return a == b }) {
 		old, next := explicitOverrides(before.values, selector), explicitOverrides(after, selector)
 		if reflect.DeepEqual(old, next) {
 			continue
 		}
+
 		for _, class := range slices.Sorted(maps.Keys(changedClasses(fields, old, next))) {
 			if allows == nil || !allows(selector, class) {
 				return false, ErrPatchDenied
 			}
+
 			changed = true
 		}
 	}
+
 	return changed, nil
 }
 
@@ -151,23 +173,29 @@ func replaceOverrides(current []byte, overrides any) ([]byte, error) {
 	if err := yaml.NewDecoder(bytes.NewReader(current)).Decode(&document); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidSource, err)
 	}
+
 	value, err := prepared(overrides)
 	if err != nil {
 		return nil, err
 	}
+
 	var replacement yaml.Node
 	if err := replacement.Encode(value); err != nil {
 		return nil, err
 	}
+
 	body := document.Content[0]
 	for i := 0; i < len(body.Content); i += 2 {
 		if body.Content[i].Value == "overrides" {
 			replacement.HeadComment = body.Content[i+1].HeadComment
 			body.Content[i+1] = &replacement
+
 			return yaml.Marshal(&document)
 		}
 	}
+
 	body.Content = append(body.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "overrides"}, &replacement)
+
 	return yaml.Marshal(&document)
 }
 
@@ -176,21 +204,26 @@ func validateDataCenterPatch(v any, fields map[string]field, at location) error 
 	if err != nil {
 		return err
 	}
+
 	for _, dc := range slices.Sorted(maps.Keys(dcs)) {
 		if dcs[dc] == nil {
 			continue
 		}
+
 		dcAt := at.key(dc)
+
 		scope, err := object(dcs[dc], dcAt, "values", "zones", "hosts")
 		if err != nil {
 			return err
 		}
+
 		for _, s := range dataCenterSections {
 			if err := validateOverridePatch(scope[s.name], s.depth, fields, dcAt.key(s.name)); err != nil {
 				return err
 			}
 		}
 	}
+
 	return nil
 }
 
@@ -200,25 +233,31 @@ func validateOverridePatch(value any, scopeDepth int, fields map[string]field, a
 	if value == nil {
 		return nil
 	}
+
 	mapping, err := object(value, at)
 	if err != nil {
 		return err
 	}
+
 	for _, key := range slices.Sorted(maps.Keys(mapping)) {
 		child, childAt := mapping[key], at.key(key)
 		if scopeDepth > 0 {
 			if err := validateOverridePatch(child, scopeDepth-1, fields, childAt); err != nil {
 				return err
 			}
+
 			continue
 		}
+
 		option, ok := fields[key]
 		if !ok {
 			return childAt.fail("unknown property")
 		}
+
 		if child == nil {
 			continue
 		}
+
 		if option.kind == "object" {
 			if err := validateOverridePatch(child, 0, option.children, childAt); err != nil {
 				return err
@@ -227,6 +266,7 @@ func validateOverridePatch(value any, scopeDepth int, fields map[string]field, a
 			return err
 		}
 	}
+
 	return nil
 }
 
@@ -248,8 +288,10 @@ func rebase(lines map[string]int, prefix string) map[string]int {
 			result[prefix] = line
 			continue
 		}
+
 		result[prefix+"."+path] = line
 	}
+
 	return result
 }
 
@@ -259,12 +301,14 @@ func mergePatch(target, patch map[string]any) map[string]any {
 	if target == nil {
 		target = make(map[string]any)
 	}
+
 	for key, value := range patch {
 		switch value := value.(type) {
 		case nil:
 			delete(target, key)
 		case map[string]any:
 			old, _ := target[key].(map[string]any)
+
 			next := mergePatch(old, value)
 			if len(next) == 0 {
 				delete(target, key)
@@ -275,6 +319,7 @@ func mergePatch(target, patch map[string]any) map[string]any {
 			target[key] = value
 		}
 	}
+
 	return target
 }
 
@@ -298,13 +343,16 @@ func explicitOverrides(doc resolver.Document, selector ucs.Selector) map[string]
 // override differs between old and next, descending into objects.
 func changedClasses(fields map[string]field, old, next map[string]any) map[string]struct{} {
 	classes := make(map[string]struct{})
+
 	for _, key := range slices.Sorted(maps.Keys(fields)) {
 		f := fields[key]
 		previousValue, hadPrevious := old[key]
+
 		currentValue, hasCurrent := next[key]
 		if hadPrevious == hasCurrent && reflect.DeepEqual(previousValue, currentValue) {
 			continue
 		}
+
 		if f.kind == "object" {
 			previous, _ := old[key].(map[string]any)
 			current, _ := next[key].(map[string]any)
@@ -313,6 +361,7 @@ func changedClasses(fields map[string]field, old, next map[string]any) map[strin
 			classes[f.class] = struct{}{}
 		}
 	}
+
 	return classes
 }
 
@@ -326,11 +375,13 @@ func equalOverride(old, next any) bool {
 		if !ok || len(value) != len(other) {
 			return false
 		}
+
 		for i := range value {
 			if !equalOverride(value[i], other[i]) {
 				return false
 			}
 		}
+
 		return true
 	default:
 		return reflect.DeepEqual(old, next)

@@ -66,32 +66,38 @@ func (s *sourceRoutes) registerLocal(mux *routeMux) {
 func (s *sourceRoutes) scoped(parameter bool, handle localHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		query, err := url.ParseQuery(r.URL.RawQuery)
+
 		selector, ok := locality(s.opts.Application, query, parameter)
 		if err != nil || !ok {
 			http.Error(w, "invalid scope or parameter path", http.StatusBadRequest)
 			return
 		}
+
 		var expected int64
 		if r.Method != http.MethodGet {
 			if expected, ok = readIfMatch(w, r); !ok {
 				return
 			}
 		}
+
 		current, err := s.currentAt(r.Context(), expected)
 		if err != nil {
 			s.writePreconditionError(w, err)
 			return
 		}
+
 		number, err := store.SnapshotRevision(current.Number)
 		if err != nil {
 			s.writeReadError(w, err)
 			return
 		}
+
 		src, err := source.Parse(current.YAML, number)
 		if err != nil {
 			s.writeReadError(w, err)
 			return
 		}
+
 		handle(w, r, localView{selector: selector, source: src, revision: current.Number})
 	}
 }
@@ -106,10 +112,13 @@ func locality(application string, query url.Values, parameter bool) (ucs.Selecto
 			return selector, false
 		}
 	}
+
 	if selector.Validate() != nil {
 		return selector, false
 	}
+
 	_, pathErr := propertypath.Parse(query.Get("path"))
+
 	return selector, !parameter || pathErr == nil
 }
 
@@ -133,6 +142,7 @@ func (s *sourceRoutes) exportParameter(w http.ResponseWriter, r *http.Request, v
 		s.writeRejection(w, err, http.StatusBadRequest, "invalid parameter path")
 		return
 	}
+
 	entry := func(v source.ParameterValue) map[string]any {
 		return map[string]any{"present": v.Present, "value": v.Value}
 	}
@@ -149,6 +159,7 @@ func (s *sourceRoutes) replaceLocal(w http.ResponseWriter, r *http.Request, view
 	if !ok {
 		return
 	}
+
 	body, err := view.source.ReplaceLocal(view.selector, input, s.classAllowedAt(view.selector))
 	s.publishEdit(w, r, view, body, err, "invalid local overrides")
 }
@@ -157,13 +168,16 @@ func (s *sourceRoutes) replaceLocal(w http.ResponseWriter, r *http.Request, view
 // body, one YAML value, or resets it to inheritance on DELETE.
 func (s *sourceRoutes) editParameter(w http.ResponseWriter, r *http.Request, view localView) {
 	reset := r.Method == http.MethodDelete
+
 	var input []byte
+
 	if !reset {
 		var ok bool
 		if input, ok = readSourceBody(w, r); !ok {
 			return
 		}
 	}
+
 	body, err := view.source.EditParameter(view.selector, r.URL.Query().Get("path"), input, reset, s.classAllowedAt(view.selector))
 	s.publishEdit(w, r, view, body, err, "invalid parameter value")
 }

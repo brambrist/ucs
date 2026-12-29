@@ -30,6 +30,7 @@ func (d Document) Locality(dc string) DataCenter {
 	if dc == "" {
 		return DataCenter{Zones: d.Zones, Hosts: d.Hosts}
 	}
+
 	return d.DCs[dc]
 }
 
@@ -38,6 +39,7 @@ func (d Document) Resolve(s ucs.Selector) (map[string]any, error) {
 	if err := s.Validate(); err != nil {
 		return nil, err
 	}
+
 	values := make(map[string]any)
 	overlay(values, d.Defaults)
 	overlay(values, d.Global)
@@ -45,6 +47,7 @@ func (d Document) Resolve(s ucs.Selector) (map[string]any, error) {
 	overlay(values, local.Values)
 	overlay(values, local.Zones[s.Zone])
 	overlay(values, local.Hosts[s.Zone][s.Host])
+
 	return values, nil
 }
 
@@ -57,6 +60,7 @@ func overlay(dst, src map[string]any) {
 				child = make(map[string]any)
 				dst[key] = child
 			}
+
 			overlay(child, v)
 		case []any:
 			dst[key] = cloneArray(v)
@@ -80,5 +84,6 @@ func cloneArray(values []any) []any {
 			result[i] = value
 		}
 	}
+
 	return result
 }

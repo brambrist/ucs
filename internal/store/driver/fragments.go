@@ -46,18 +46,23 @@ func encodeRevision(v store.Revision) (storedRevision, error) {
 	if v.Deleted {
 		return record, nil
 	}
+
 	document, err := source.DecodeDocument(v.YAML)
 	if err != nil {
 		return record, fmt.Errorf("revision %s/%d: %w", v.Application, v.Number, err)
 	}
+
 	rendered, err := source.EncodeDocument(document)
 	if err != nil {
 		return record, fmt.Errorf("revision %s/%d: %w", v.Application, v.Number, err)
 	}
+
 	if len(rendered) > source.MaxSourceBytes {
 		return record, fmt.Errorf("revision %s/%d: %w: rendered source exceeds 16 MiB", v.Application, v.Number, store.ErrInvalidStorage)
 	}
+
 	record.Source = document
+
 	return record, nil
 }
 
@@ -80,6 +85,7 @@ func (r storedRevision) render() (store.Revision, error) {
 			return store.Revision{}, fmt.Errorf("revision %s/%d: %w", r.Application, r.Number, err)
 		}
 	}
+
 	return r.revision(), nil
 }
 
@@ -95,9 +101,11 @@ func marshalRevision(record storedRevision) (bson.Raw, error) {
 	if err != nil {
 		return nil, fmt.Errorf("revision %s/%d: %w: %w", record.Application, record.Number, store.ErrInvalidStorage, err)
 	}
+
 	if len(raw) > maxBSONDocument {
 		return nil, fmt.Errorf("revision %s/%d: %w: configuration document exceeds 16 MiB BSON limit", record.Application, record.Number, store.ErrInvalidStorage)
 	}
+
 	return bson.Raw(raw), nil
 }
 
@@ -146,11 +154,13 @@ func sourceScopes(document map[string]any) []sourceScope {
 			id := parent + "/zone/" + url.PathEscape(zone)
 			add(id, "zone", zone, parent, asMap(values))
 		}
+
 		for zone, servers := range hosts {
 			id := parent + "/zone/" + url.PathEscape(zone)
 			if _, ok := zones[zone]; !ok {
 				add(id, "zone", zone, parent, nil)
 			}
+
 			for host, values := range asMap(servers) {
 				add(id+"/server/"+url.PathEscape(host), "server", host, id, asMap(values))
 			}
@@ -162,12 +172,14 @@ func sourceScopes(document map[string]any) []sourceScope {
 		add("legacy", "dc", "legacy", "default", nil)
 		addZones("legacy", overrides)
 	}
+
 	for name, value := range asMap(overrides["dcs"]) {
 		id := "dc/" + url.PathEscape(name)
 		dc := asMap(value)
 		add(id, "dc", name, "default", asMap(dc["values"]))
 		addZones(id, dc)
 	}
+
 	return result
 }
 
@@ -176,6 +188,7 @@ func desiredFragments(v store.Revision, document map[string]any, scopes []source
 	if v.Deleted {
 		return result
 	}
+
 	global := asMap(asMap(document["overrides"])["global"])
 	for name, field := range asMap(document["schema"]) {
 		value, hasGlobal := global[name]
@@ -184,6 +197,7 @@ func desiredFragments(v store.Revision, document map[string]any, scopes []source
 			Name: name, Revision: v.Number, Data: asMap(field)["default"], Global: value, HasGlobal: hasGlobal,
 		})
 	}
+
 	for _, scope := range scopes {
 		for name, value := range scope.values {
 			result = append(result, configFragment{
@@ -192,6 +206,7 @@ func desiredFragments(v store.Revision, document map[string]any, scopes []source
 			})
 		}
 	}
+
 	return result
 }
 
@@ -206,34 +221,44 @@ func (t *transaction) replaceFragments(record storedRevision) error {
 			return fmt.Errorf("revision %s/%d: %w", record.Application, record.Number, err)
 		}
 	}
+
 	current, err := t.activeFragments(record.Application)
 	if err != nil {
 		return err
 	}
+
 	var writes []mongo.WriteModel
+
 	for _, fragment := range desiredFragments(record.revision(), record.Source, scopes) {
 		old, exists := current[fragment.key()]
 		delete(current, fragment.key())
+
 		if exists && reflect.DeepEqual(old.Data, fragment.Data) &&
 			old.HasGlobal == fragment.HasGlobal && reflect.DeepEqual(old.Global, fragment.Global) {
 			continue
 		}
+
 		if err := checkBSONSize(fragment); err != nil {
 			return fmt.Errorf("revision %s/%d: %w", record.Application, record.Number, err)
 		}
+
 		writes = append(writes, mongo.NewReplaceOneModel().SetFilter(fragment.filter()).
 			SetReplacement(fragment).SetUpsert(true))
 	}
+
 	for _, fragment := range current {
 		writes = append(writes, mongo.NewUpdateOneModel().SetFilter(fragment.filter()).
 			SetUpdate(bson.M{"$set": bson.M{"is_deleted": true, "revision": record.Number}}))
 	}
+
 	if len(writes) == 0 {
 		return nil
 	}
+
 	if _, err := t.fragments.BulkWrite(t.ctx, writes); err != nil {
 		return fmt.Errorf("write configuration fragments of revision %s/%d: %w", record.Application, record.Number, err)
 	}
+
 	return nil
 }
 
@@ -246,43 +271,55 @@ func (t *transaction) ensureScopes(scopes []sourceScope) error {
 	for _, scope := range scopes {
 		ids = append(ids, scope.ID)
 	}
+
 	cursor, err := t.scopes.Find(t.ctx, bson.M{"_id": bson.M{"$in": ids}})
 	if err != nil {
 		return fmt.Errorf("read configuration scopes: %w", err)
 	}
+
 	var existing []configScope
 	if err := cursor.All(t.ctx, &existing); err != nil {
 		return fmt.Errorf("read configuration scopes: %w", err)
 	}
+
 	byID := make(map[string]configScope, len(existing))
 	for _, scope := range existing {
 		byID[scope.ID] = scope
 	}
+
 	var writes []mongo.WriteModel
+
 	for _, scope := range scopes {
 		old, ok := byID[scope.ID]
 		if !ok {
 			writes = append(writes, mongo.NewUpdateOneModel().SetFilter(bson.M{"_id": scope.ID}).
 				SetUpdate(bson.M{"$setOnInsert": scope.configScope}).SetUpsert(true))
+
 			continue
 		}
+
 		if old.Deleted {
 			return fmt.Errorf("configuration scope %q: %w", scope.ID, store.ErrScopeDeleted)
 		}
+
 		if old != scope.configScope {
 			return fmt.Errorf("configuration scope %q: %w: stored as %s %q under %q, declared as %s %q under %q",
 				scope.ID, errScopeInconsistent, old.Type, old.Name, old.ParentID, scope.Type, scope.Name, scope.ParentID)
 		}
 	}
+
 	if len(writes) == 0 {
 		return nil
 	}
+
 	if _, err := t.scopes.BulkWrite(t.ctx, writes); err != nil {
 		if mongo.IsDuplicateKeyError(err) {
 			return errNamespaceRace
 		}
+
 		return fmt.Errorf("write configuration scopes: %w", err)
 	}
+
 	return nil
 }
 
@@ -291,14 +328,17 @@ func (t *transaction) activeFragments(app string) (map[fragmentKey]configFragmen
 	if err != nil {
 		return nil, fmt.Errorf("read configuration fragments of application %q: %w", app, err)
 	}
+
 	var fragments []configFragment
 	if err := cursor.All(t.ctx, &fragments); err != nil {
 		return nil, fmt.Errorf("read configuration fragments of application %q: %w", app, err)
 	}
+
 	result := make(map[fragmentKey]configFragment, len(fragments))
 	for _, fragment := range fragments {
 		result[fragment.key()] = fragment.native()
 	}
+
 	return result, nil
 }
 
@@ -314,6 +354,7 @@ func (f configFragment) native() configFragment {
 // and uses the revision's native schema and scope declarations as its template.
 func (t *transaction) CurrentRevision(app string, number int64) (store.Revision, error) {
 	var record storedRevision
+
 	err := t.revisions.FindOne(t.ctx, bson.M{
 		"application": app, "number": number,
 		"is_deleted": bson.M{"$ne": true},
@@ -321,16 +362,20 @@ func (t *transaction) CurrentRevision(app string, number int64) (store.Revision,
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return store.Revision{}, fmt.Errorf("revision %s/%d: %w", app, number, store.ErrMissing)
 	}
+
 	if err != nil {
 		return store.Revision{}, fmt.Errorf("read revision %s/%d: %w", app, number, err)
 	}
+
 	if record.Source == nil {
 		return record.render()
 	}
+
 	fragments, err := t.activeFragments(app)
 	if err != nil {
 		return store.Revision{}, err
 	}
+
 	return reconstruct(record, fragments)
 }
 
@@ -342,22 +387,29 @@ func reconstruct(record storedRevision, fragments map[fragmentKey]configFragment
 	if record.Source == nil {
 		return record.render()
 	}
+
 	document := nativeDocument(record.Source)
+
 	global := asMap(asMap(document["overrides"])["global"])
 	for name, field := range asMap(document["schema"]) {
 		fragment, ok := fragments[fragmentKey{"default", name}]
 		if !ok {
 			return store.Revision{}, fmt.Errorf("revision %s/%d: missing default configuration fragment %q", record.Application, record.Number, name)
 		}
+
 		asMap(field)["default"] = fragment.Data
+
 		delete(global, name)
+
 		if fragment.HasGlobal {
 			if global == nil {
 				return store.Revision{}, fmt.Errorf("revision %s/%d: missing global override declaration for fragment %q", record.Application, record.Number, name)
 			}
+
 			global[name] = fragment.Global
 		}
 	}
+
 	for _, scope := range sourceScopes(document) {
 		for name := range scope.values {
 			fragment, ok := fragments[fragmentKey{scope.ID, name}]
@@ -365,10 +417,13 @@ func reconstruct(record storedRevision, fragments map[fragmentKey]configFragment
 				delete(scope.values, name)
 				continue
 			}
+
 			scope.values[name] = fragment.Data
 		}
 	}
+
 	record.Source = document
+
 	return record.render()
 }
 
@@ -377,9 +432,11 @@ func checkBSONSize(value any) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", store.ErrInvalidStorage, err)
 	}
+
 	if len(raw) > maxBSONDocument {
 		return fmt.Errorf("%w: configuration document exceeds 16 MiB BSON limit", store.ErrInvalidStorage)
 	}
+
 	return nil
 }
 
@@ -392,6 +449,7 @@ func nativeDocument(document map[string]any) map[string]any {
 	for key, value := range document {
 		document[key] = nativeValue(value)
 	}
+
 	return document
 }
 
@@ -405,6 +463,7 @@ func nativeValue(value any) any {
 		for _, field := range v {
 			result[field.Key] = nativeValue(field.Value)
 		}
+
 		return result
 	case map[string]any:
 		return nativeDocument(v)
@@ -415,6 +474,7 @@ func nativeValue(value any) any {
 		for i, child := range v {
 			items[i] = nativeValue(child)
 		}
+
 		return items
 	case int32:
 		return int(v)
@@ -423,5 +483,6 @@ func nativeValue(value any) any {
 			return int(v)
 		}
 	}
+
 	return value
 }

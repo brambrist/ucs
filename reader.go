@@ -37,12 +37,15 @@ func (s Selector) Validate() error {
 	if s.Application == "" {
 		return fmt.Errorf("%w: application is required", ErrInvalidSelector)
 	}
+
 	if !validApplicationName(s.Application) {
 		return fmt.Errorf("%w: application %q is not a valid name: it must not be %q or %q or contain a slash", ErrInvalidSelector, s.Application, ".", "..")
 	}
+
 	if s.Host != "" && s.Zone == "" {
 		return fmt.Errorf("%w: host requires zone", ErrInvalidSelector)
 	}
+
 	return nil
 }
 
@@ -59,12 +62,15 @@ func (s Selector) Parents() []Selector {
 	if s.Host != "" {
 		parents = append(parents, Selector{Application: s.Application, DC: s.DC, Zone: s.Zone})
 	}
+
 	if s.Zone != "" {
 		parents = append(parents, Selector{Application: s.Application, DC: s.DC})
 	}
+
 	if s.DC != "" {
 		parents = append(parents, Selector{Application: s.Application})
 	}
+
 	return parents
 }
 

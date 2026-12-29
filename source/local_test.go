@@ -62,10 +62,12 @@ func origin(scope, dc, zone, host string) *source.ParameterOrigin {
 // from, what the scope itself overrides, and what the scope above supplies.
 func TestProvenance(t *testing.T) {
 	t.Parallel()
+
 	s, err := source.Parse([]byte(provenanceFixture), 3)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	for _, tc := range []struct {
 		name      string
 		selector  ucs.Selector
@@ -95,10 +97,12 @@ func TestProvenance(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+
 			got, err := s.Provenance(context.Background(), tc.selector, tc.path)
 			if err != nil {
 				t.Fatal(err)
 			}
+
 			if got.Effective != present(tc.effective) || got.Local != tc.local || got.Inherited != tc.inherited || !reflect.DeepEqual(got.Source, tc.source) {
 				t.Fatalf("Provenance = %+v, %+v, %+v, %+v; want %+v, %+v, %+v, %+v",
 					got.Effective, got.Local, got.Inherited, got.Source, present(tc.effective), tc.local, tc.inherited, tc.source)
@@ -109,18 +113,23 @@ func TestProvenance(t *testing.T) {
 
 func TestProvenanceValuesAreCopies(t *testing.T) {
 	t.Parallel()
+
 	raw := strings.Replace(provenanceFixture, "label: base}", "label: [a, {deep: b}]}", 1)
 	raw = strings.Replace(raw, "label: {type: string, class: business, default: base}", "label: {type: array, items: {type: any}, class: business, default: [a, {deep: b}]}", 1)
 	raw = strings.Replace(raw, "features: {label: dc-label}", "features: {label: [dc]}", 1)
+
 	s, err := source.Parse([]byte(raw), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	got, err := s.Provenance(context.Background(), ucs.Selector{Application: "example"}, "features.label")
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	got.Effective.Value.([]any)[1].(map[string]any)["deep"] = "changed"
+
 	again, _ := s.Provenance(context.Background(), ucs.Selector{Application: "example"}, "features.label")
 	if again.Effective.Value.([]any)[1].(map[string]any)["deep"] != "b" {
 		t.Fatal("a provenance value shares state with the source")
@@ -129,9 +138,11 @@ func TestProvenanceValuesAreCopies(t *testing.T) {
 
 func TestProvenanceSequenceElementsAndErrors(t *testing.T) {
 	t.Parallel()
+
 	raw := strings.Replace(provenanceFixture, "label: base}", "label: [base]}", 1)
 	raw = strings.Replace(raw, "label: {type: string, class: business, default: base}", "label: {type: array, items: {type: string}, class: business, default: [base]}", 1)
 	raw = strings.Replace(raw, "features: {label: dc-label}", "features: {label: [dc, label]}", 1)
+
 	s, err := source.Parse([]byte(raw), 1)
 	if err != nil {
 		t.Fatal(err)
@@ -141,6 +152,7 @@ func TestProvenanceSequenceElementsAndErrors(t *testing.T) {
 	if err != nil || got.Effective != present("label") || got.Source == nil || *got.Source != *origin("zone", "east", "quiet", "") {
 		t.Fatalf("element provenance = %+v, %+v, %v", got.Effective, got.Source, err)
 	}
+
 	ctx := context.Background()
 	for _, tc := range []struct {
 		path      string
@@ -170,9 +182,11 @@ func TestProvenanceSequenceElementsAndErrors(t *testing.T) {
 			}
 		}
 	}
+
 	if _, err := s.Provenance(ctx, ucs.Selector{Application: "other"}, "features.label"); err == nil {
 		t.Error("resolved provenance for another application")
 	}
+
 	if _, err := s.Provenance(ctx, ucs.Selector{Application: "example", Host: "x"}, "features.label"); !errors.Is(err, ucs.ErrInvalidSelector) {
 		t.Errorf("host without zone: %v", err)
 	}
@@ -182,12 +196,15 @@ func TestProvenanceSequenceElementsAndErrors(t *testing.T) {
 // that names nothing, and a change outside the grants.
 func TestEditParameterErrors(t *testing.T) {
 	t.Parallel()
+
 	s, err := source.Parse([]byte(provenanceFixture), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	global := ucs.Selector{Application: "example"}
 	host := ucs.Selector{Application: "example", DC: "east", Zone: "dev", Host: "worker-01"}
+
 	for _, tc := range []struct {
 		name   string
 		path   string
@@ -210,32 +227,41 @@ func TestEditParameterErrors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+
 			allows := func(string) bool { return false }
+
 			_, err := s.EditParameter(host, tc.path, []byte(tc.value), tc.reset, allows)
 			if tc.denied {
 				if !errors.Is(err, source.ErrPatchDenied) {
 					t.Fatalf("got %v, want ErrPatchDenied", err)
 				}
+
 				return
 			}
+
 			if tc.name == "malformed path" {
 				if err == nil || errors.Is(err, source.ErrInvalidSource) {
 					t.Fatalf("got %v, want a plain path error", err)
 				}
+
 				return
 			}
+
 			if err == nil || !errors.Is(err, source.ErrInvalidSource) || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want ErrInvalidSource naming %q", err, tc.want)
 			}
 		})
 	}
+
 	allow := func(string) bool { return true }
 	if _, err := s.EditParameter(global, "http.timeoutMs", []byte("1\n"), false, allow); err != nil {
 		t.Fatalf("valid edit at the global scope: %v", err)
 	}
+
 	if _, err := s.EditParameter(global, "http.timeoutMs", []byte("slow\n"), false, allow); !errors.Is(err, source.ErrInvalidSource) || !strings.Contains(err.Error(), "line 1: http.timeoutMs: expected integer") {
 		t.Errorf("global scope edit: %v", err)
 	}
+
 	if _, err := s.EditParameter(global, "http.timeoutMs", []byte("1\n"), false, nil); !errors.Is(err, source.ErrPatchDenied) {
 		t.Errorf("nil grants must deny every change: %v", err)
 	}
@@ -243,11 +269,14 @@ func TestEditParameterErrors(t *testing.T) {
 
 func TestReplaceLocalErrors(t *testing.T) {
 	t.Parallel()
+
 	s, err := source.Parse([]byte(provenanceFixture), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	zone := ucs.Selector{Application: "example", DC: "east", Zone: "quiet"}
+
 	for _, tc := range []struct {
 		name, input, want string
 	}{
@@ -259,12 +288,14 @@ func TestReplaceLocalErrors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+
 			_, err := s.ReplaceLocal(zone, []byte(tc.input), func(string) bool { return true })
 			if !errors.Is(err, source.ErrInvalidSource) || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want ErrInvalidSource naming %q", err, tc.want)
 			}
 		})
 	}
+
 	if _, err := s.ReplaceLocal(zone, []byte("http: {retries: 2}\n"), func(string) bool { return false }); !errors.Is(err, source.ErrPatchDenied) {
 		t.Fatalf("got %v, want ErrPatchDenied", err)
 	}
@@ -273,6 +304,7 @@ func TestReplaceLocalErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if updated, err := s.ReplaceLocal(zone, local, func(string) bool { return false }); err != nil || updated != nil {
 		t.Fatalf("an unchanged replacement yielded %q, %v", updated, err)
 	}

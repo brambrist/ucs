@@ -28,7 +28,7 @@ Run the full local gate before you push:
 make check
 ```
 
-It runs four steps in order, so the cheapest check fails first: the formatters (`gofumpt` and `goimports`), `go vet`, `golangci-lint`, and the unit suite with the race detector. The formatters and the linter are tool dependencies of `go.mod`, so every checkout runs the same versions. `make fmt` formats the tree in place, and `make lint-fix` applies the fixes the linter can make on its own.
+It runs four steps in order, so the cheapest check fails first: the formatters (`gofumpt` and `goimports`), `go vet`, `golangci-lint` (with the `wsl` whitespace linter), and the unit suite with the race detector. The formatters and the linter are tool dependencies of `go.mod`, so every checkout runs the same versions. `make fmt` formats the tree in place, and `make lint-fix` applies the fixes the linter can make on its own.
 
 The unit suite needs no MongoDB. The integration tests need a disposable replica set with test commands enabled:
 

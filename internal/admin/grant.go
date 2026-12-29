@@ -36,9 +36,11 @@ func (g OverrideGrant) Validate() error {
 	if g.Class != ClassBusiness && g.Class != ClassSystem {
 		return fmt.Errorf("class %q must be %q or %q", g.Class, ClassBusiness, ClassSystem)
 	}
+
 	if g.Host != "" && g.Zone == "" {
 		return errors.New("a host grant requires its zone")
 	}
+
 	return nil
 }
 

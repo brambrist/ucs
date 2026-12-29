@@ -50,16 +50,20 @@ func RunFile(ctx context.Context, upstream Fetcher, selector ucs.Selector, outpu
 		return err
 	}
 	defer syncer.release()
+
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
+
 	for ctx.Err() == nil {
 		syncer.reconcile(ctx)
+
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
 		}
 	}
+
 	return nil
 }
 
@@ -83,18 +87,22 @@ func newFileSyncer(upstream Fetcher, selector ucs.Selector, output string, logge
 	if err != nil {
 		return nil, fmt.Errorf("resolve output path: %w", err)
 	}
+
 	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
 	if err != nil {
 		return nil, fmt.Errorf("resolve output directory: %w", err)
 	}
+
 	lock, err := os.OpenFile(filepath.Join(dir, filepath.Base(path))+".lock", os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open output lock: %w", err)
 	}
+
 	if err := acquireLock(lock); err != nil {
 		_ = lock.Close()
 		return nil, fmt.Errorf("take output lock: %w", err)
 	}
+
 	return &fileSyncer{
 		upstream: upstream, selector: selector,
 		output: filepath.Join(dir, filepath.Base(path)), dir: dir, lock: lock, logger: logger,
@@ -135,6 +143,7 @@ func (a *fileSyncer) reconcile(ctx context.Context) {
 			a.warn(ctx, err)
 			return
 		}
+
 		a.etag = next
 		a.logger.Info("configuration synced", "revision", snapshot.Revision)
 	}
@@ -147,9 +156,11 @@ func (a *fileSyncer) remove() error {
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
+
 	if err != nil {
 		return fmt.Errorf("remove output: %w", err)
 	}
+
 	return syncDir(a.dir)
 }
 
@@ -165,14 +176,18 @@ func (a *fileSyncer) warn(ctx context.Context, err error) {
 // renames it over the output, then syncs the directory.
 func publish(output string, data []byte) error {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
+
 	var doc yaml.Node
 	if err := decoder.Decode(&doc); err != nil || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
 		return errors.New("upstream must return a YAML mapping")
 	}
+
 	if err := decoder.Decode(&doc); !errors.Is(err, io.EOF) {
 		return errors.New("upstream must return one YAML document")
 	}
+
 	dir := filepath.Dir(output)
+
 	temp, err := os.CreateTemp(dir, ".ucs-*.yaml")
 	if err != nil {
 		return fmt.Errorf("create temporary file: %w", err)
@@ -182,18 +197,23 @@ func publish(output string, data []byte) error {
 	// the temporary file is discarded anyway.
 	defer func() { _ = os.Remove(temp.Name()) }()
 	defer func() { _ = temp.Close() }()
+
 	if _, err := temp.Write(data); err != nil {
 		return fmt.Errorf("write temporary file: %w", err)
 	}
+
 	if err := temp.Sync(); err != nil {
 		return fmt.Errorf("sync temporary file: %w", err)
 	}
+
 	if err := temp.Close(); err != nil {
 		return fmt.Errorf("close temporary file: %w", err)
 	}
+
 	if err := os.Rename(temp.Name(), output); err != nil {
 		return fmt.Errorf("replace output: %w", err)
 	}
+
 	return syncDir(dir)
 }
 
@@ -203,8 +223,10 @@ func syncDir(dir string) error {
 		return fmt.Errorf("open output directory: %w", err)
 	}
 	defer func() { _ = handle.Close() }()
+
 	if err := handle.Sync(); err != nil {
 		return fmt.Errorf("sync output directory: %w", err)
 	}
+
 	return nil
 }

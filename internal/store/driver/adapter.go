@@ -90,12 +90,14 @@ func New(db *mongo.Database) *Adapter {
 // reports other than a collection that already exists.
 func (a *Adapter) Setup(ctx context.Context) error {
 	for _, name := range []string{a.heads.Name(), a.revisions.Name(), a.namespace.Name(), a.scopes.Name(), a.fragments.Name()} {
-		err := a.db.CreateCollection(ctx, name)
 		var server mongo.ServerError
+
+		err := a.db.CreateCollection(ctx, name)
 		if err != nil && (!errors.As(err, &server) || !server.HasErrorCode(48)) {
 			return fmt.Errorf("create collection %s: %w", name, err)
 		}
 	}
+
 	_, err := a.revisions.Indexes().CreateOne(ctx, mongo.IndexModel{
 		Keys:    bson.D{{Key: "application", Value: 1}, {Key: "number", Value: 1}},
 		Options: options.Index().SetUnique(true),
@@ -103,6 +105,7 @@ func (a *Adapter) Setup(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("index revisions: %w", err)
 	}
+
 	_, err = a.fragments.Indexes().CreateOne(ctx, mongo.IndexModel{
 		Keys:    bson.D{{Key: "application_id", Value: 1}, {Key: "scope_id", Value: 1}, {Key: "fragment", Value: 1}},
 		Options: options.Index().SetUnique(true),
@@ -110,6 +113,7 @@ func (a *Adapter) Setup(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("index config fragments: %w", err)
 	}
+
 	return nil
 }
 
@@ -158,13 +162,16 @@ func (a *Adapter) WithinTransaction(ctx context.Context, fn func(store.Transacti
 	if _, ok := ctx.Deadline(); !ok {
 		return errors.New("MongoDB transaction requires a deadline")
 	}
+
 	s, err := a.db.Client().StartSession()
 	if err != nil {
 		return fmt.Errorf("start MongoDB session: %w", err)
 	}
+
 	cleanup, cancel := cleanupContext(ctx)
 	defer cancel()
 	defer s.EndSession(cleanup)
+
 	return runTransaction(mongo.NewSessionContext(ctx, s), s, func(ctx context.Context) error {
 		return fn(&transaction{Adapter: a, ctx: ctx})
 	})
@@ -179,6 +186,7 @@ func (a *Adapter) within(ctx context.Context, fn func(*transaction) error) error
 		if err != nil {
 			return err
 		}
+
 		return fn(t)
 	})
 }
@@ -189,6 +197,7 @@ func asTx(tx store.Transaction) (*transaction, error) {
 	if !ok {
 		return nil, fmt.Errorf("unsupported transaction %T", tx)
 	}
+
 	return t, nil
 }
 
@@ -197,19 +206,25 @@ func asTx(tx store.Transaction) (*transaction, error) {
 // the protocol.
 func runTransaction(ctx context.Context, s txSession, fn func(context.Context) error) error {
 	opts := options.Transaction().SetReadPreference(readpref.Primary()).SetReadConcern(readconcern.Snapshot()).SetWriteConcern(writeconcern.Majority())
+
 	cleanup, cancel := cleanupContext(ctx)
 	defer cancel()
+
 	for ctx.Err() == nil {
 		if err := s.StartTransaction(opts); err != nil {
 			return fmt.Errorf("start MongoDB transaction: %w", err)
 		}
+
 		if err := fn(ctx); err != nil {
 			_ = s.AbortTransaction(cleanup)
+
 			if errors.Is(err, errNamespaceRace) || hasLabel(err, "TransientTransactionError") {
 				continue
 			}
+
 			return err
 		}
+
 		if err := ctx.Err(); err != nil {
 			_ = s.AbortTransaction(cleanup)
 			return err
@@ -223,6 +238,7 @@ func runTransaction(ctx context.Context, s txSession, fn func(context.Context) e
 			return err
 		}
 	}
+
 	return ctx.Err()
 }
 
@@ -242,6 +258,7 @@ func commit(ctx context.Context, s txSession) error {
 			if mongo.IsTimeout(err) {
 				return unconfirmed(err)
 			}
+
 			if paused := pause(ctx, backoff(attempt)); paused != nil {
 				return unconfirmed(paused, err)
 			}
@@ -273,6 +290,7 @@ func backoff(attempt int) time.Duration {
 func pause(ctx context.Context, d time.Duration) error {
 	timer := time.NewTimer(d)
 	defer timer.Stop()
+
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
@@ -293,6 +311,7 @@ func cleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
 func closeCursor(ctx context.Context, cursor *mongo.Cursor) {
 	cleanup, cancel := cleanupContext(ctx)
 	defer cancel()
+
 	_ = cursor.Close(cleanup)
 }
 
@@ -303,25 +322,31 @@ func hasLabel(err error, label string) bool {
 
 func (t *transaction) Head(app string) (store.Head, error) {
 	var h storedHead
+
 	err := t.heads.FindOne(t.ctx, bson.M{"_id": app}).Decode(&h)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return store.Head{}, nil
 	}
+
 	if err != nil {
 		return store.Head{}, fmt.Errorf("read head of application %q: %w", app, err)
 	}
+
 	return h.head(), nil
 }
 
 func (t *transaction) Revision(app string, number int64) (store.Revision, error) {
 	var record storedRevision
+
 	err := t.revisions.FindOne(t.ctx, bson.M{"application": app, "number": number, "is_deleted": bson.M{"$ne": true}}).Decode(&record)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return store.Revision{}, fmt.Errorf("revision %s/%d: %w", app, number, store.ErrMissing)
 	}
+
 	if err != nil {
 		return store.Revision{}, fmt.Errorf("read revision %s/%d: %w", app, number, err)
 	}
+
 	return record.render()
 }
 
@@ -332,14 +357,17 @@ func (t *transaction) ListRevisions(app string) ([]store.RevisionMetadata, error
 	if err != nil {
 		return nil, fmt.Errorf("list revisions of application %q: %w", app, err)
 	}
+
 	var stored []storedRevision
 	if err := cursor.All(t.ctx, &stored); err != nil {
 		return nil, fmt.Errorf("read revisions of application %q: %w", app, err)
 	}
+
 	var versions []store.RevisionMetadata
 	for _, record := range stored {
 		versions = append(versions, record.metadata())
 	}
+
 	return versions, nil
 }
 
@@ -351,17 +379,22 @@ func (t *transaction) AdvanceHead(app string, expected int64, next store.Head) e
 			if mongo.IsDuplicateKeyError(err) {
 				return store.ErrConflict
 			}
+
 			return fmt.Errorf("insert head of application %q: %w", app, err)
 		}
+
 		return nil
 	}
+
 	result, err := t.heads.UpdateOne(t.ctx, bson.M{"_id": app, "number": expected}, bson.M{"$set": fields})
 	if err != nil {
 		return fmt.Errorf("advance head of application %q from revision %d: %w", app, expected, err)
 	}
+
 	if result.MatchedCount != 1 {
 		return store.ErrConflict
 	}
+
 	return nil
 }
 
@@ -370,6 +403,7 @@ func (t *transaction) InsertRevision(v store.Revision) error {
 	if err != nil {
 		return fmt.Errorf("encode revision %s/%d: %w", v.Application, v.Number, err)
 	}
+
 	raw, err := marshalRevision(record)
 	if err != nil {
 		return err
@@ -380,9 +414,11 @@ func (t *transaction) InsertRevision(v store.Revision) error {
 	if err := t.LockNamespace(); err != nil {
 		return err
 	}
+
 	if err := t.insertRevision(record, raw); err != nil {
 		return err
 	}
+
 	return t.replaceFragments(record)
 }
 
@@ -390,6 +426,7 @@ func (t *transaction) insertRevision(record storedRevision, raw bson.Raw) error 
 	if _, err := t.revisions.InsertOne(t.ctx, raw); err != nil {
 		return fmt.Errorf("insert revision %s/%d: %w", record.Application, record.Number, err)
 	}
+
 	return nil
 }
 
@@ -399,5 +436,6 @@ func (t *transaction) PruneThrough(app string, number int64) error {
 	if err != nil {
 		return fmt.Errorf("prune revisions of application %q through %d: %w", app, number, err)
 	}
+
 	return nil
 }

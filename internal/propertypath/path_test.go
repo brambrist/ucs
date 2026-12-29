@@ -14,6 +14,7 @@ func keys(names ...string) []Step {
 	for _, name := range names {
 		result = append(result, Step{Key: name})
 	}
+
 	return result
 }
 
@@ -23,6 +24,7 @@ func indexed(name string, index int) []Step {
 
 func TestParse(t *testing.T) {
 	t.Parallel()
+
 	for _, tc := range []struct {
 		path  string
 		want  []Step
@@ -79,15 +81,19 @@ func TestParse(t *testing.T) {
 			if err == nil || err.Error() != fmt.Sprintf("invalid property path %q", tc.path) {
 				t.Errorf("Parse(%q) = %v, %v; want the invalid-path error naming the path", tc.path, got, err)
 			}
+
 			continue
 		}
+
 		if err != nil || !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("Parse(%q) = %v, %v; want %v", tc.path, got, err, tc.want)
 		}
+
 		if _, err := Parse(tc.path); err != nil {
 			t.Errorf("Parse(%q) is not stable: %v", tc.path, err)
 		}
 	}
+
 	if long, err := Parse(strings.Repeat("a.", 1000) + "a"); err != nil || len(long) != 1001 {
 		t.Errorf("a long path: %v steps, %v", len(long), err)
 	}
@@ -95,10 +101,12 @@ func TestParse(t *testing.T) {
 
 func mustParse(t *testing.T, path string) []Step {
 	t.Helper()
+
 	parsed, err := Parse(path)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	return parsed
 }
 
@@ -120,6 +128,7 @@ func document() map[string]any {
 
 func TestLookup(t *testing.T) {
 	t.Parallel()
+
 	for _, tc := range []struct {
 		path  string
 		want  any
@@ -159,9 +168,11 @@ func TestLookup(t *testing.T) {
 			t.Errorf("Lookup(%#v, k) = %#v, %v; want not found", value, got, found)
 		}
 	}
+
 	if got, found := Lookup([]any{1}, []Step{{Indexed: true}}); !found || got != 1 {
 		t.Errorf("an index as the only step: %#v, %v", got, found)
 	}
+
 	if got, found := Lookup(map[string]any{}, nil); !found || got == nil {
 		t.Errorf("no steps return the value itself: %#v, %v", got, found)
 	}
@@ -171,6 +182,7 @@ func TestLookup(t *testing.T) {
 // negative or oversized index is not found rather than a panic.
 func TestLookupGuardsHandBuiltSteps(t *testing.T) {
 	t.Parallel()
+
 	value := map[string]any{"list": []any{"a", "b"}}
 	for _, index := range []int{-1, -1 << 30, 2, 1 << 40, int(^uint(0) >> 1)} {
 		got, found := Lookup(value, []Step{{Key: "list"}, {Indexed: true, Index: index}})
@@ -178,6 +190,7 @@ func TestLookupGuardsHandBuiltSteps(t *testing.T) {
 			t.Errorf("index %d: %#v, %v; want not found", index, got, found)
 		}
 	}
+
 	for _, index := range []int{0, 1} {
 		if got, found := Lookup(value, []Step{{Key: "list"}, {Indexed: true, Index: index, Key: "ignored"}}); !found || got != []string{"a", "b"}[index] {
 			t.Errorf("index %d: %#v, %v", index, got, found)
@@ -191,40 +204,52 @@ func FuzzLookup(f *testing.F) {
 	for _, seed := range []string{"a", "a.b", "a[0]", `a["b.c"]`, "[0]", "a[-1]", "a..b", "", `a["`, "a[99999999999999999999]", "\xff", "a[0][1][2].x"} {
 		f.Add(seed)
 	}
+
 	f.Fuzz(func(t *testing.T, path string) {
 		parsed, err := Parse(path)
 		if err != nil {
 			if !strings.HasPrefix(err.Error(), "invalid property path ") || !utf8.ValidString(err.Error()) {
 				t.Fatalf("Parse(%q) = %v, want an error naming the path", path, err)
 			}
+
 			return
 		}
+
 		if len(parsed) == 0 || parsed[0].Indexed || len(parsed) > len(path) {
 			t.Fatalf("Parse(%q) = %v: a path must start with a key and use at least one character per step", path, parsed)
 		}
+
 		for _, step := range parsed {
 			if step.Indexed && step.Index < 0 {
 				t.Fatalf("Parse(%q) produced a negative index %d", path, step.Index)
 			}
 		}
+
 		if _, found := Lookup(document(), parsed); found && slices.ContainsFunc(parsed, func(step Step) bool { return step.Indexed && step.Index > 8 }) {
 			t.Fatalf("Lookup(%q) found a value past the end of a short sequence", path)
 		}
+
 		if len(path) > 64 || slices.ContainsFunc(parsed, func(step Step) bool { return step.Indexed && step.Index > 64 }) {
 			return // the document below is built to fit the path; skip the huge ones
 		}
+
 		const sentinel = "leaf"
+
 		var value any = sentinel
+
 		for i := len(parsed) - 1; i >= 0; i-- {
 			step := parsed[i]
 			if step.Indexed {
 				items := make([]any, step.Index+1)
 				items[step.Index] = value
 				value = items
+
 				continue
 			}
+
 			value = map[string]any{step.Key: value}
 		}
+
 		got, found := Lookup(value, parsed)
 		if !found || got != sentinel {
 			t.Fatalf("Lookup(%q) in the document built from its steps = %#v, %v", path, got, found)
@@ -242,20 +267,25 @@ func FuzzParse(f *testing.F) {
 	for _, seed := range []string{"a", "a.b", "a[0]", `a["b.c"]`, "[0]", "a[-1]", "a..b", "", `a["`, "a[99999999999999999999]", "\xff", "a[0][1][2].x", `["\ud800"]`, "a\u2028b"} {
 		f.Add(seed)
 	}
+
 	f.Fuzz(func(t *testing.T, path string) {
 		parsed, err := Parse(path)
 		if err != nil {
 			if !strings.HasPrefix(err.Error(), "invalid property path ") || !utf8.ValidString(err.Error()) {
 				t.Fatalf("Parse(%q) = %v, want an error naming the path", path, err)
 			}
+
 			if _, err2 := Parse(path); err2 == nil || err2.Error() != err.Error() {
 				t.Fatalf("Parse(%q) is not stable: %v then %v", path, err, err2)
 			}
+
 			return
 		}
+
 		if len(parsed) == 0 || parsed[0].Indexed || len(parsed) > len(path) {
 			t.Fatalf("Parse(%q) = %v", path, parsed)
 		}
+
 		for _, step := range parsed {
 			if step.Indexed && (step.Index < 0 || step.Key != "") {
 				t.Fatalf("Parse(%q): malformed step %+v", path, step)
@@ -269,8 +299,11 @@ func BenchmarkLookup(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
+
 	document := document()
+
 	b.ReportAllocs()
+
 	for b.Loop() {
 		if _, found := Lookup(document, parsed); !found {
 			b.Fatal("not found")
@@ -280,6 +313,7 @@ func BenchmarkLookup(b *testing.B) {
 
 func BenchmarkParse(b *testing.B) {
 	b.ReportAllocs()
+
 	for b.Loop() {
 		if _, err := Parse(`a.b.tags[2]["deep key"]`); err != nil {
 			b.Fatal(err)

@@ -41,6 +41,7 @@ func newStream(id int64, token string) *scriptedStream {
 	if token != "" {
 		s.token = raw("_id", token)
 	}
+
 	return s
 }
 
@@ -49,6 +50,7 @@ func raw(key, value string) bson.Raw {
 	if err != nil {
 		panic(err)
 	}
+
 	return bson.Raw(data)
 }
 
@@ -58,10 +60,12 @@ func wireEvent(app string) []byte {
 	if app != "" {
 		document = bson.M{"operationType": "update", "documentKey": bson.M{"_id": app}}
 	}
+
 	data, err := bson.Marshal(document)
 	if err != nil {
 		panic(err)
 	}
+
 	return data
 }
 
@@ -78,13 +82,16 @@ func (s *scriptedStream) kill(err error) { s.end <- err }
 func (s *scriptedStream) deliver(app string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	if !s.alive {
 		return false
 	}
+
 	s.current = wireEvent(app)
 	if app != "" {
 		s.token = raw("_id", fmt.Sprintf("%d-%s", s.id, app))
 	}
+
 	return true
 }
 
@@ -92,10 +99,12 @@ func (s *scriptedStream) deliver(app string) bool {
 func (s *scriptedStream) finish(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	s.alive = false
 	if !errors.Is(err, errClosed) {
 		s.err = err
 	}
+
 	s.id = 0
 }
 
@@ -109,9 +118,11 @@ func (s *scriptedStream) Next(ctx context.Context) bool {
 	case <-ctx.Done():
 		s.mu.Lock()
 		defer s.mu.Unlock()
+
 		if s.alive {
 			s.err = ctx.Err()
 		}
+
 		return false
 	}
 }
@@ -124,6 +135,7 @@ func (s *scriptedStream) TryNext(_ context.Context) bool {
 		return s.deliver(app)
 	default:
 	}
+
 	select {
 	case err := <-s.end:
 		s.finish(err)
@@ -131,9 +143,11 @@ func (s *scriptedStream) TryNext(_ context.Context) bool {
 	default:
 		s.mu.Lock()
 		defer s.mu.Unlock()
+
 		if s.alive && len(s.token) == 0 {
 			s.token = raw("_id", fmt.Sprintf("token-%d", s.id))
 		}
+
 		return false
 	}
 }
@@ -141,40 +155,48 @@ func (s *scriptedStream) TryNext(_ context.Context) bool {
 func (s *scriptedStream) Decode(val any) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	if !s.alive || len(s.current) == 0 {
 		return mongo.ErrNilCursor
 	}
+
 	return bson.Unmarshal(s.current, val)
 }
 
 func (s *scriptedStream) ResumeToken() bson.Raw {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	return s.token
 }
 
 func (s *scriptedStream) Err() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	return s.err
 }
 
 func (s *scriptedStream) ID() int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	return s.id
 }
 
 func (s *scriptedStream) Close(context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	s.closed, s.alive, s.id = true, false, 0
+
 	return nil
 }
 
 func (s *scriptedStream) isClosed() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	return s.closed
 }
 
@@ -209,12 +231,15 @@ func newWatchPlan(t *testing.T, outcomes ...watchOutcome) *watchPlan {
 func (p *watchPlan) hook(ctx context.Context, token bson.Raw) (changeStream, error) {
 	p.mu.Lock()
 	p.calls = append(p.calls, watchCall{token: token, at: time.Now()})
+
 	var out watchOutcome
 	if len(p.next) > 0 {
 		out, p.next = p.next[0], p.next[1:]
 	}
 	p.mu.Unlock()
+
 	p.announced <- watchCall{token: token, at: time.Now()}
+
 	if out.gate != nil {
 		select {
 		case <-out.gate:
@@ -222,10 +247,12 @@ func (p *watchPlan) hook(ctx context.Context, token bson.Raw) (changeStream, err
 			return nil, ctx.Err()
 		}
 	}
+
 	if out.stream == nil && out.err == nil {
 		p.t.Error("watch hook called without a scripted outcome")
 		return nil, errors.New("no stream scripted")
 	}
+
 	return out.stream, out.err
 }
 
@@ -233,20 +260,24 @@ func (p *watchPlan) hook(ctx context.Context, token bson.Raw) (changeStream, err
 func (p *watchPlan) tokens() []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+
 	var tokens []string
 	for _, call := range p.calls {
 		tokens = append(tokens, string(call.token))
 	}
+
 	return tokens
 }
 
 func (p *watchPlan) times() []time.Time {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+
 	var times []time.Time
 	for _, call := range p.calls {
 		times = append(times, call.at)
 	}
+
 	return times
 }
 
@@ -273,6 +304,7 @@ func newStoreFake(apps ...string) *storeFake {
 	for _, app := range apps {
 		s.apps[app] = 1
 	}
+
 	return s
 }
 
@@ -280,12 +312,14 @@ func newStoreFake(apps ...string) *storeFake {
 func (s *storeFake) hold() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	s.gate = make(chan struct{})
 }
 
 func (s *storeFake) release() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	if s.gate != nil {
 		close(s.gate)
 		s.gate = nil
@@ -296,6 +330,7 @@ func (s *storeFake) waitForGate() {
 	s.mu.Lock()
 	gate := s.gate
 	s.mu.Unlock()
+
 	if gate != nil {
 		<-gate
 	}
@@ -315,36 +350,45 @@ func (s *storeFake) forgetLoads() {
 
 func (s *storeFake) Resolve(_ context.Context, selector ucs.Selector) (ucs.Snapshot, error) {
 	s.calls.Add(1)
+
 	s.loads <- selector
+
 	s.waitForGate()
+
 	if s.failWith != nil {
 		return ucs.Snapshot{}, s.failWith
 	}
+
 	if _, ok := s.apps[selector.Application]; !ok {
 		return ucs.Snapshot{}, ErrMissing
 	}
+
 	return ucs.Snapshot{Revision: 1, YAML: []byte(yaml)}, nil
 }
 
 func (s *storeFake) revision(_ context.Context, app string) (store.Revision, error) {
 	s.calls.Add(1)
 	s.waitForGate()
+
 	revision, ok := s.apps[app]
 	if !ok {
 		return store.Revision{}, ErrMissing
 	}
+
 	return store.Revision{Application: app, Number: revision, YAML: checkoutSource(app)}, nil
 }
 
 func (s *storeFake) scan(_ context.Context, stage scanStage) error {
 	s.calls.Add(1)
 	s.waitForGate()
+
 	return stage(func(visit func(store.Revision) error) error {
 		for _, app := range slices.Sorted(maps.Keys(s.apps)) {
 			if err := visit(store.Revision{Application: app, Number: s.apps[app], YAML: checkoutSource(app)}); err != nil {
 				return err
 			}
 		}
+
 		return nil
 	})
 }
@@ -386,7 +430,9 @@ func (c *logCapture) Enabled(context.Context, slog.Level) bool { return true }
 func (c *logCapture) Handle(_ context.Context, record slog.Record) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
 	c.records = append(c.records, record)
+
 	return nil
 }
 
@@ -396,10 +442,12 @@ func (c *logCapture) WithGroup(string) slog.Handler      { return c }
 func (c *logCapture) messages() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
 	var messages []string
 	for _, record := range c.records {
 		messages = append(messages, record.Message)
 	}
+
 	return messages
 }
 
@@ -407,18 +455,24 @@ func (c *logCapture) messages() []string {
 func (c *logCapture) errorAttr(message string) (slog.Value, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
 	for _, record := range c.records {
 		if record.Message != message {
 			continue
 		}
+
 		attribute := slog.Attr{}
+
 		record.Attrs(func(a slog.Attr) bool {
 			if a.Key == "error" {
 				attribute = a
 			}
+
 			return true
 		})
+
 		return attribute.Value, attribute.Key != ""
 	}
+
 	return slog.Value{}, false
 }

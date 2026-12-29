@@ -77,5 +77,6 @@ func Routes() []Route {
 	mux := &routeMux{mux: http.NewServeMux()}
 	(&sourceRoutes{}).register(mux)
 	registerArchiveRoutes(mux, ArchiveOptions{BackupToken: "backup", RestoreToken: "restore"})
+
 	return mux.routes
 }

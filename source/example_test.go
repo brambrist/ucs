@@ -60,6 +60,7 @@ func ExampleParse() {
 		fmt.Println(err)
 		return
 	}
+
 	snapshot, err := src.Resolve(context.Background(), ucs.Selector{Application: src.Application()})
 	fmt.Printf("revision %d, err %v\n", snapshot.Revision, err)
 
@@ -88,6 +89,7 @@ func ExampleSource_Resolve() {
 		fmt.Println(err)
 		return
 	}
+
 	for _, selector := range []ucs.Selector{
 		{Application: "checkout"},
 		{Application: "checkout", Zone: "dc1"},
@@ -98,6 +100,7 @@ func ExampleSource_Resolve() {
 			fmt.Println(err)
 			return
 		}
+
 		fmt.Printf("--- zone %q host %q\n%s", selector.Zone, selector.Host, snapshot.YAML)
 	}
 	// Output:
@@ -136,6 +139,7 @@ func ExampleSource_Provenance() {
 		fmt.Println(err)
 		return
 	}
+
 	for _, selector := range []ucs.Selector{
 		{Application: "checkout", Zone: "dc1"},
 		{Application: "checkout", Zone: "dc1", Host: "worker-01"},
@@ -145,6 +149,7 @@ func ExampleSource_Provenance() {
 			fmt.Println(err)
 			return
 		}
+
 		fmt.Printf("zone %q host %q: retries %v, overridden here %v, inherited %v, from %+v\n",
 			selector.Zone, selector.Host, info.Effective.Value, info.Local.Present, info.Inherited.Value, *info.Source)
 	}

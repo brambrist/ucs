@@ -33,16 +33,20 @@ func readSelectorGrants(path string) (map[ucs.Selector]struct{}, error) {
 	if err != nil {
 		return nil, err
 	}
+
 	if len(selectors) == 0 {
 		return nil, errors.New("read selectors must be a nonempty JSON array")
 	}
+
 	scopes := make(map[ucs.Selector]struct{}, len(selectors))
 	for _, selector := range selectors {
 		if err := selector.Validate(); err != nil {
 			return nil, err
 		}
+
 		scopes[selector] = struct{}{}
 	}
+
 	return scopes, nil
 }
 
@@ -75,6 +79,7 @@ func newReadMux(route *configRoute) *routeMux {
 				http.Error(w, "reader unavailable", http.StatusServiceUnavailable)
 				return
 			}
+
 			w.WriteHeader(http.StatusNoContent)
 		})
 	mux.HandleFunc(Route{
@@ -82,6 +87,7 @@ func newReadMux(route *configRoute) *routeMux {
 		Description: "Serve the configuration resolved for the application and the dc, zone and host query parameters.",
 	},
 		route.serve)
+
 	return mux
 }
 
@@ -101,20 +107,24 @@ type configRoute struct {
 
 func (h *configRoute) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
+
 	selector, ok := h.admit(w, r)
 	if !ok {
 		return
 	}
+
 	call, ok := h.readCall(w, r)
 	if !ok {
 		return
 	}
 	defer call.cancel()
+
 	snapshot, err := call.resolve(call.ctx, selector)
 	if err != nil {
 		h.writeReadError(w, err)
 		return
 	}
+
 	w.Header().Set("ETag", h.etags.of(snapshot))
 	w.Header().Set("X-UCS-Revision", strconv.FormatUint(snapshot.Revision, 10))
 	w.Header().Set("Content-Type", "application/yaml")
@@ -134,9 +144,11 @@ func (h *configRoute) admit(w http.ResponseWriter, r *http.Request) (ucs.Selecto
 		if subtle.ConstantTimeCompare(supplied[:], h.expected[:]) != 1 {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			http.Error(w, "authentication required", http.StatusUnauthorized)
+
 			return ucs.Selector{}, false
 		}
 	}
+
 	return h.selector(w, r)
 }
 
@@ -155,16 +167,19 @@ func (h *configRoute) selector(w http.ResponseWriter, r *http.Request) (ucs.Sele
 		http.Error(w, "invalid selector", http.StatusBadRequest)
 		return ucs.Selector{}, false
 	}
+
 	for name := range query {
 		if name != "dc" && name != "zone" && name != "host" {
 			http.Error(w, "invalid selector parameter", http.StatusBadRequest)
 			return ucs.Selector{}, false
 		}
 	}
+
 	if _, allowed := h.scopes[selector]; !h.open && h.scopes != nil && !allowed {
 		http.Error(w, "selector outside credential scope", http.StatusForbidden)
 		return ucs.Selector{}, false
 	}
+
 	return selector, true
 }
 
@@ -185,16 +200,20 @@ type readCall struct {
 func (h *configRoute) readCall(w http.ResponseWriter, r *http.Request) (readCall, bool) {
 	call := readCall{resolve: h.reader.Resolve, ctx: r.Context(), cancel: func() {}}
 	single, bounded := h.reader.(ucs.SingleAttemptReader)
+
 	raw := r.Header.Get("X-UCS-Timeout-Ms")
 	if !bounded || raw == "" {
 		return call, true
 	}
+
 	ms, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || ms <= 0 || ms > int64((1<<63-1)/time.Millisecond) {
 		http.Error(w, "invalid read deadline", http.StatusBadRequest)
 		return readCall{}, false
 	}
+
 	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(ms)*time.Millisecond)
+
 	return readCall{resolve: single.ResolveOnce, ctx: ctx, cancel: cancel}, true
 }
 
@@ -219,5 +238,6 @@ func isLoopbackHost(host string) bool {
 	if err != nil {
 		name = host
 	}
+
 	return net.ParseIP(strings.Trim(name, "[]")).IsLoopback()
 }

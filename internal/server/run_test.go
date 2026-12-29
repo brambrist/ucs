@@ -35,10 +35,12 @@ func discardLogger() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
 func writeFile(t *testing.T, name, content string) string {
 	t.Helper()
+
 	path := filepath.Join(t.TempDir(), name)
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
+
 	return path
 }
 
@@ -46,6 +48,7 @@ func writeFile(t *testing.T, name, content string) string {
 // with the real message, and nothing else writes to stdout.
 func TestRunUsage(t *testing.T) {
 	t.Parallel()
+
 	for _, test := range []struct {
 		name   string
 		args   []string
@@ -76,7 +79,9 @@ func TestRunUsage(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+
 			var stdout, stderr bytes.Buffer
+
 			err := Run(t.Context(), test.args, fixedEnv(nil), &stdout, &stderr, discardLogger())
 			switch {
 			case test.want == "" && err != nil:
@@ -84,12 +89,15 @@ func TestRunUsage(t *testing.T) {
 			case test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want)):
 				t.Fatalf("Run() = %v, want an error containing %q", err, test.want)
 			}
+
 			if !strings.Contains(stdout.String(), test.stdout) {
 				t.Fatalf("stdout = %q, want it to contain %q", stdout.String(), test.stdout)
 			}
+
 			if !strings.Contains(stderr.String(), test.stderr) {
 				t.Fatalf("stderr = %q, want it to contain %q", stderr.String(), test.stderr)
 			}
+
 			if test.stderr == "" && stderr.Len() != 0 {
 				t.Fatalf("stderr = %q, want no output: usage and help belong on stdout and other errors are returned", stderr.String())
 			}
@@ -101,6 +109,7 @@ func TestRunUsage(t *testing.T) {
 // but contacts nothing, so the whole matrix runs without a replica set.
 func TestServerRejectsInvalidConfiguration(t *testing.T) {
 	t.Parallel()
+
 	for _, test := range []struct {
 		name string
 		args []string
@@ -253,14 +262,17 @@ func TestServerRejectsInvalidConfiguration(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+
 			env := test.env
 			if env == nil {
 				env = map[string]string{}
 			}
+
 			config, err := parseServerConfig(test.args, fixedEnv(env), io.Discard, io.Discard)
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("parseServerConfig() = %v, want an error containing %q", err, test.want)
 			}
+
 			if config != nil {
 				t.Fatalf("parseServerConfig() returned a configuration %+v with an error", config)
 			}
@@ -271,9 +283,11 @@ func TestServerRejectsInvalidConfiguration(t *testing.T) {
 // Grant and selector files are validated before anything connects as well.
 func TestServerRejectsInvalidGrantFiles(t *testing.T) {
 	t.Parallel()
+
 	scoped := func() map[string]string {
 		return map[string]string{"UCS_MONGO_URI": "mongodb://localhost/", "UCS_READ_TOKEN": "scoped"}
 	}
+
 	admin := map[string]string{
 		"UCS_MONGO_URI": "mongodb://localhost/", "UCS_READ_ALL_TOKEN": "all-selectors", "UCS_ADMIN_TOKEN": "operator",
 	}
@@ -356,6 +370,7 @@ func TestServerRejectsInvalidGrantFiles(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+
 			_, err := parseServerConfig(test.args(t), fixedEnv(test.env), io.Discard, io.Discard)
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("parseServerConfig() = %v, want an error containing %q", err, test.want)
@@ -371,6 +386,7 @@ func TestServerAcceptsValidConfiguration(t *testing.T) {
 	grants := writeFile(t, "grants.json", `[{"class":"business"},{"class":"system","zone":"dc1","host":"worker-01"}]`)
 	selectors := writeFile(t, "selectors.json",
 		`[{"application":"checkout","zone":"dc1","host":"worker-01"},{"application":"checkout","dc":"east"}]`)
+
 	config, err := parseServerConfig([]string{
 		"--listen", "127.0.0.1:8080", "--read-selectors", selectors, "--read-timeout", "3s", "--read-attempt-timeout", "1s",
 		"--read-max-attempts", "5", "--admin-application", "checkout", "--admin-actor", "ops", "--admin-override-grants", grants,
@@ -382,23 +398,29 @@ func TestServerAcceptsValidConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseServerConfig() = %v", err)
 	}
+
 	if config.uri != "mongodb://localhost/?replicaSet=ucs-test" || config.database != "ucs" || config.address != "127.0.0.1:8080" ||
 		config.certFile != "server.crt" || config.keyFile != "server.key" || config.retention != 7 || config.token != "scoped" {
 		t.Fatalf("unexpected configuration %+v", config)
 	}
+
 	if (config.policy != ucs.ReadPolicy{Timeout: 3 * time.Second, AttemptTimeout: time.Second, MaxAttempts: 5}) {
 		t.Fatalf("policy = %+v", config.policy)
 	}
+
 	if len(config.scopes) != 2 {
 		t.Fatalf("scopes = %v, want the two granted selectors", config.scopes)
 	}
+
 	if config.source.Application != "checkout" || config.source.Actor != "ops" || config.source.Token != "operator" ||
 		config.source.FullSource || len(config.source.Grants) != 2 || config.source.Repo != nil {
 		t.Fatalf("source options = %+v", config.source)
 	}
+
 	if config.archive.BackupToken != "archivist" || config.archive.RestoreToken != "restorer" || config.archive.Store != nil {
 		t.Fatalf("archive options = %+v", config.archive)
 	}
+
 	if !config.writes() {
 		t.Fatal("a server with a source operator and a restore credential must set up its storage")
 	}
@@ -407,14 +429,17 @@ func TestServerAcceptsValidConfiguration(t *testing.T) {
 // All policy flags at zero select the default policy, as a reader would.
 func TestServerZeroPolicyFlagsSelectDefaults(t *testing.T) {
 	t.Parallel()
+
 	config, err := parseServerConfig([]string{"--read-timeout", "0", "--read-attempt-timeout", "0", "--read-max-attempts", "0"},
 		fixedEnv(serverEnv()), io.Discard, io.Discard)
 	if err != nil {
 		t.Fatalf("parseServerConfig() = %v", err)
 	}
+
 	if config.policy != ucs.DefaultReadPolicy() {
 		t.Fatalf("policy = %+v, want the defaults", config.policy)
 	}
+
 	if config.scopes != nil || config.writes() || config.source.Token != "" || config.source.Repo != nil || config.source.Grants != nil ||
 		config.archive != (admin.ArchiveOptions{}) {
 		t.Fatalf("a bare server must permit every selector and register no operator: %+v", config)
@@ -436,9 +461,11 @@ func (s *connectionSpy) connect(_, _ string) (storageBackend, error) {
 	if s.err != nil {
 		return nil, s.err
 	}
+
 	if s.backend != nil {
 		return s.backend, nil
 	}
+
 	return &fakeBackend{}, nil
 }
 
@@ -452,6 +479,7 @@ func unusedWarm(context.Context, *mongo.Database, embedded.Options) (serverReade
 // read policy was checked by the reader's warmup, after the storage DDL.
 func TestServerValidatesBeforeConnecting(t *testing.T) {
 	t.Parallel()
+
 	invalidGrants := writeFile(t, "grants.json", `[{"class":"other"}]`)
 	for _, test := range []struct {
 		name string
@@ -496,15 +524,19 @@ func TestServerValidatesBeforeConnecting(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+
 			spy := &connectionSpy{err: errRefused}
+
 			err := startServer(t.Context(), test.args, fixedEnv(test.env), io.Discard, io.Discard,
 				discardLogger(), serverDeps{connect: spy.connect, warm: unusedWarm})
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("startServer() = %v, want the configuration error containing %q", err, test.want)
 			}
+
 			if strings.Contains(err.Error(), errRefused.Error()) {
 				t.Fatalf("startServer() = %v: the injected connection answered, so it was made", err)
 			}
+
 			if spy.calls != 0 {
 				t.Fatalf("MongoDB was contacted %d time(s) before the configuration was validated", spy.calls)
 			}
@@ -516,12 +548,15 @@ func TestServerValidatesBeforeConnecting(t *testing.T) {
 // database from the environment and flags.
 func TestStartServerConnectsAfterValidation(t *testing.T) {
 	t.Parallel()
+
 	spy := &connectionSpy{err: errRefused}
+
 	err := startServer(t.Context(), []string{"--database", "production"}, fixedEnv(serverEnv()), io.Discard, io.Discard,
 		discardLogger(), serverDeps{connect: spy.connect, warm: unusedWarm})
 	if !strings.Contains(err.Error(), "initialize MongoDB client: connection refused") || !errors.Is(err, errRefused) {
 		t.Fatalf("startServer() = %v, want the connection failure wrapped", err)
 	}
+
 	if spy.calls != 1 {
 		t.Fatalf("connection made %d time(s), want once", spy.calls)
 	}

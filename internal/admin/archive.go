@@ -42,12 +42,16 @@ func registerArchiveRoutes(mux *routeMux, opts ArchiveOptions) {
 		if token == "" {
 			return
 		}
+
 		credential := newCredential(token)
+
 		mux.HandleFunc(route, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "private, no-store")
+
 			if !requireToken(w, r, credential) {
 				return
 			}
+
 			boundedWrite(w, r, opts.Logger, handle)
 		})
 	}
@@ -65,11 +69,13 @@ func registerArchiveRoutes(mux *routeMux, opts ArchiveOptions) {
 
 // backup serves the namespace as a UCS archive.
 func backup(w http.ResponseWriter, r *http.Request, opts ArchiveOptions) {
-	snapshot, err := opts.Store.ExportNamespace(r.Context())
 	var data []byte
+
+	snapshot, err := opts.Store.ExportNamespace(r.Context())
 	if err == nil {
 		data, err = archive.Encode(snapshot)
 	}
+
 	switch {
 	case errors.Is(err, store.ErrArchiveTooLarge):
 		http.Error(w, "namespace exceeds the archive size limit", http.StatusRequestEntityTooLarge)
@@ -94,8 +100,10 @@ func restore(w http.ResponseWriter, r *http.Request, opts ArchiveOptions) {
 	case err != nil:
 		logError(opts.Logger, "restore archive rejected", err)
 		http.Error(w, "invalid archive", http.StatusUnprocessableEntity)
+
 		return
 	}
+
 	switch err := opts.Store.RestoreNamespace(r.Context(), snapshot); {
 	case errors.Is(err, store.ErrNamespacePopulated):
 		http.Error(w, "restore destination is populated", http.StatusConflict)

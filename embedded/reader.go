@@ -128,10 +128,12 @@ func (l loader) Resolve(ctx context.Context, s ucs.Selector) (ucs.Snapshot, erro
 	if err != nil {
 		return ucs.Snapshot{}, transient(err)
 	}
+
 	src, err := parseRevision(v)
 	if err != nil {
 		return ucs.Snapshot{}, err
 	}
+
 	return src.Resolve(ctx, s)
 }
 
@@ -140,17 +142,21 @@ func (l loader) Resolve(ctx context.Context, s ucs.Selector) (ucs.Snapshot, erro
 // source.ErrInvalidSource for YAML that does not parse.
 func parseRevision(v store.Revision) (*source.Source, error) {
 	at := fmt.Sprintf("application %q revision %d", v.Application, v.Number)
+
 	number, err := store.SnapshotRevision(v.Number)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", at, err)
 	}
+
 	src, err := source.Parse(v.YAML, number)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", at, err)
 	}
+
 	if src.Application() != v.Application {
 		return nil, fmt.Errorf("%s: source declares application %q", at, src.Application())
 	}
+
 	return src, nil
 }
 
@@ -163,6 +169,7 @@ func transient(err error) error {
 	if err != nil && !errors.Is(err, ucs.ErrUnavailable) && (mongo.IsNetworkError(err) || mongo.IsTimeout(err)) {
 		return errors.Join(ucs.ErrUnavailable, err)
 	}
+
 	return err
 }
 
@@ -178,9 +185,11 @@ func Open(ctx context.Context, db *mongo.Database, s ucs.Selector, opts Options)
 	if db == nil {
 		return nil, errors.New("database required")
 	}
+
 	if err := s.Validate(); err != nil {
 		return nil, err
 	}
+
 	return open(ctx, db, &s, opts)
 }
 
@@ -189,6 +198,7 @@ func OpenServer(ctx context.Context, db *mongo.Database, opts Options) (*Reader,
 	if db == nil {
 		return nil, errors.New("database required")
 	}
+
 	return open(ctx, db, nil, opts)
 }
 
@@ -197,17 +207,23 @@ func open(ctx context.Context, db *mongo.Database, s *ucs.Selector, o Options) (
 	if err != nil {
 		return nil, err
 	}
+
 	a := driver.New(db)
+
 	repo, err := store.NewRepository(a, 1, opts.Policy.AttemptTimeout)
 	if err != nil {
 		return nil, err
 	}
+
 	once := loader{repo}
+
 	load, err := ucs.WithReadPolicy(once, opts.Policy)
 	if err != nil {
 		return nil, err
 	}
+
 	heads := db.Collection("heads")
+
 	return start(ctx, opts, s, hooks{
 		load: load, once: once, current: repo.Current,
 		scan: func(ctx context.Context, stage scanStage) error { return a.ScanCurrent(ctx, stage) },
@@ -216,6 +232,7 @@ func open(ctx context.Context, db *mongo.Database, s *ucs.Selector, o Options) (
 			if len(token) > 0 {
 				opts.SetResumeAfter(token)
 			}
+
 			return heads.Watch(ctx, mongo.Pipeline{}, opts)
 		},
 	})
@@ -227,20 +244,25 @@ func (o Options) normalized() (Options, error) {
 	if o.MaxEntries == 0 {
 		o.MaxEntries = defaultMaxEntries
 	}
+
 	if o.MaxBytes == 0 {
 		o.MaxBytes = defaultMaxBytes
 	}
+
 	if o.StartupTimeout == 0 {
 		o.StartupTimeout = defaultStartupTimeout
 	}
+
 	policy, err := o.Policy.Normalized()
 	if err != nil {
 		return Options{}, fmt.Errorf("embedded options: %w", err)
 	}
+
 	o.Policy = policy
 	if o.MaxEntries < 1 || o.MaxBytes < 1 || o.StartupTimeout <= 0 {
 		return Options{}, fmt.Errorf("embedded options: max entries %d, max bytes %d and startup timeout %s must be positive", o.MaxEntries, o.MaxBytes, o.StartupTimeout)
 	}
+
 	return o, nil
 }
 
@@ -251,22 +273,27 @@ func start(ctx context.Context, opts Options, s *ucs.Selector, h hooks) (*Reader
 	if h.watch == nil || h.once == nil || (s != nil && h.load == nil) || (s == nil && (h.scan == nil || h.current == nil)) {
 		return nil, errors.New("embedded reader requires a change stream, a single-attempt loader and, per mode, a retrying loader or the server-wide reads")
 	}
+
 	live, err := cache.NewLive(h.load, opts.MaxEntries, opts.MaxBytes)
 	if err != nil {
 		return nil, fmt.Errorf("embedded options: %w", err)
 	}
+
 	r := &Reader{
 		opts: opts, load: h.load, once: h.once, live: live, selector: s,
 		watch: h.watch, scan: h.scan, current: h.current, done: make(chan struct{}),
 	}
 	r.ctx, r.cancel = context.WithCancel(context.Background())
+
 	stream, err := r.startup(ctx)
 	if err != nil {
 		r.cancel()
 		return nil, err
 	}
+
 	r.ready.Store(true)
 	go r.follow(stream)
+
 	return r, nil
 }
 
@@ -295,13 +322,17 @@ func (r *Reader) resolve(ctx context.Context, s ucs.Selector, retry bool) (ucs.S
 	if r.ctx.Err() != nil {
 		return ucs.Snapshot{}, context.Canceled
 	}
+
 	ctx, cancel := context.WithTimeout(ctx, r.opts.Policy.Timeout)
 	defer cancel()
+
 	stop := context.AfterFunc(r.ctx, cancel)
 	defer stop()
+
 	if retry {
 		return r.live.Resolve(ctx, s)
 	}
+
 	return r.live.ResolveWith(ctx, s, r.once)
 }
 
@@ -320,6 +351,7 @@ func (r *Reader) log() *slog.Logger {
 	if r.opts.Logger != nil {
 		return r.opts.Logger
 	}
+
 	return slog.New(slog.DiscardHandler)
 }
 
@@ -330,6 +362,7 @@ func (r *Reader) log() *slog.Logger {
 func (r *Reader) startup(parent context.Context) (changeStream, error) {
 	ctx, cancel := context.WithTimeout(parent, r.opts.StartupTimeout)
 	defer cancel()
+
 	stream, err := r.watch(ctx, nil)
 	if err != nil {
 		return nil, transient(err)
@@ -338,36 +371,47 @@ func (r *Reader) startup(parent context.Context) (changeStream, error) {
 	// predates the scan and cannot serve as the post-scan barrier.
 	for stream.TryNext(ctx) {
 	}
+
 	if err := stream.Err(); err != nil || stream.ID() == 0 {
 		err := errors.Join(ucs.ErrUnavailable, transient(stream.Err()))
 		closeStream(stream)
+
 		return nil, err
 	}
+
 	at := time.Now()
+
 	set, err := r.warm(ctx)
 	if err != nil {
 		closeStream(stream)
 		return nil, err
 	}
+
 	dirty, err := r.drain(ctx, stream)
 	if err != nil {
 		closeStream(stream)
+
 		if errors.Is(err, errInvalidated) {
 			err = errors.Join(ucs.ErrUnavailable, err)
 		}
+
 		return nil, err
 	}
+
 	if len(dirty) > 0 {
 		if set, err = r.refresh(ctx, set, dirty); err != nil {
 			closeStream(stream)
 			return nil, err
 		}
 	}
+
 	if err := ctx.Err(); err != nil {
 		closeStream(stream)
 		return nil, err
 	}
+
 	r.live.Publish(set, at)
+
 	return stream, nil
 }
 
@@ -378,12 +422,15 @@ func (r *Reader) startup(parent context.Context) (changeStream, error) {
 // is an error wrapping ucs.ErrUnavailable.
 func (r *Reader) drain(ctx context.Context, stream changeStream) (map[string]struct{}, error) {
 	dirty := make(map[string]struct{})
+
 	for stream.TryNext(ctx) {
 		app := changed(stream)
 		if app == "" {
 			return nil, errInvalidated
 		}
+
 		r.live.Invalidate(app)
+
 		if r.selector == nil || app == r.selector.Application {
 			dirty[app] = struct{}{}
 			if len(dirty) > r.opts.MaxEntries {
@@ -391,9 +438,11 @@ func (r *Reader) drain(ctx context.Context, stream changeStream) (map[string]str
 			}
 		}
 	}
+
 	if err := stream.Err(); err != nil || stream.ID() == 0 {
 		return nil, errors.Join(ucs.ErrUnavailable, transient(stream.Err()))
 	}
+
 	return dirty, ctx.Err()
 }
 
@@ -405,19 +454,26 @@ func (r *Reader) warm(ctx context.Context) (*cache.WarmSet, error) {
 		if err != nil {
 			return nil, err
 		}
+
 		if v, _ := set.Lookup(*r.selector); len(v.YAML) > r.opts.MaxBytes {
 			return nil, errors.New("selector exceeds cache capacity")
 		}
+
 		return set, nil
 	}
+
 	var set *cache.WarmSet
+
 	err := r.scan(ctx, func(scan func(visit func(store.Revision) error) error) error {
 		var err error
+
 		set, err = cache.WarmServer(ctx, func(ctx context.Context, emit func(ucs.Selector, ucs.Snapshot) error) error {
 			return scan(func(v store.Revision) error { return emitRevision(ctx, v, emit) })
 		}, r.opts.MaxEntries, r.opts.MaxBytes)
+
 		return err
 	})
+
 	return set, transient(err)
 }
 
@@ -430,20 +486,25 @@ func (r *Reader) refresh(ctx context.Context, set *cache.WarmSet, apps map[strin
 			if err != nil {
 				return err
 			}
+
 			return emit(*r.selector, v)
 		}
+
 		for _, app := range slices.Sorted(maps.Keys(apps)) {
 			v, err := r.current(ctx, app)
 			if errors.Is(err, ErrMissing) {
 				continue
 			}
+
 			if err != nil {
 				return transient(err)
 			}
+
 			if err := emitRevision(ctx, v, emit); err != nil {
 				return err
 			}
 		}
+
 		return nil
 	}, r.opts.MaxEntries, r.opts.MaxBytes)
 }
@@ -454,15 +515,18 @@ func emitRevision(ctx context.Context, v store.Revision, emit func(ucs.Selector,
 	if err != nil {
 		return err
 	}
+
 	for _, s := range src.Selectors() {
 		snapshot, err := src.Resolve(ctx, s)
 		if err != nil {
 			return err
 		}
+
 		if err := emit(s, snapshot); err != nil {
 			return err
 		}
 	}
+
 	return nil
 }
 
@@ -481,44 +545,59 @@ var errInvalidated = errors.New("change stream invalidated")
 // error. follow exits when the reader is closed, closing the stream it holds.
 func (r *Reader) follow(stream changeStream) {
 	defer close(r.done)
+
 	delay, cleanExits := reconnectBase, 0
+
 	for {
 		token, lived, err := r.consume(stream)
 		if r.ctx.Err() != nil {
 			return
 		}
+
 		if lived >= stableFor {
 			delay, cleanExits = reconnectBase, 0
 		}
+
 		if errors.Is(err, errClosed) {
 			cleanExits++
 		}
+
 		if errors.Is(err, errInvalidated) || historyLost(err) || cleanExits >= cleanExitLimit {
 			token = nil
 		}
+
 		r.ready.Store(false)
 		r.log().Warn("UCS subscription interrupted", "error", err, "open", lived)
+
 		since := time.Now()
+
 		for {
 			if !r.wait(delay) {
 				return
 			}
+
 			delay = min(2*delay, reconnectCap)
+
 			stream, err = r.reconnect(token)
 			if r.ctx.Err() != nil {
 				if stream != nil {
 					closeStream(stream)
 				}
+
 				return
 			}
+
 			if stream != nil {
 				break
 			}
+
 			if errors.Is(err, errInvalidated) || historyLost(err) {
 				token = nil
 			}
+
 			r.log().Warn("UCS subscription reconnect failed", "error", err)
 		}
+
 		r.ready.Store(true)
 		r.log().Info("UCS subscription restored", "after", time.Since(since))
 	}
@@ -528,6 +607,7 @@ func (r *Reader) follow(stream changeStream) {
 func (r *Reader) wait(window time.Duration) bool {
 	timer := time.NewTimer(window + rand.N(window)) //nolint:gosec // G404: backoff jitter need not be unpredictable
 	defer timer.Stop()
+
 	select {
 	case <-timer.C:
 		return true
@@ -543,6 +623,7 @@ func (r *Reader) reconnect(token bson.Raw) (changeStream, error) {
 		r.live.Invalidate("")
 		return r.startup(r.ctx)
 	}
+
 	return r.resume(token)
 }
 
@@ -552,14 +633,17 @@ func (r *Reader) reconnect(token bson.Raw) (changeStream, error) {
 func (r *Reader) resume(token bson.Raw) (changeStream, error) {
 	ctx, cancel := context.WithTimeout(r.ctx, r.opts.StartupTimeout)
 	defer cancel()
+
 	stream, err := r.watch(ctx, token)
 	if err != nil {
 		return nil, transient(err)
 	}
+
 	if _, err := r.drain(ctx, stream); err != nil {
 		closeStream(stream)
 		return nil, err
 	}
+
 	return stream, nil
 }
 
@@ -571,16 +655,20 @@ func (r *Reader) resume(token bson.Raw) (changeStream, error) {
 func (r *Reader) consume(stream changeStream) (bson.Raw, time.Duration, error) {
 	since := time.Now()
 	invalidated := false
+
 	for stream.Next(r.ctx) {
 		app := changed(stream)
 		r.live.Invalidate(app)
+
 		if app == "" {
 			invalidated = true
 			break
 		}
 	}
+
 	token, err := stream.ResumeToken(), stream.Err()
 	closeStream(stream)
+
 	switch {
 	case invalidated:
 		return nil, time.Since(since), errInvalidated
@@ -601,6 +689,7 @@ func historyLost(err error) bool {
 func closeStream(stream changeStream) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
+
 	_ = stream.Close(ctx)
 }
 
@@ -615,5 +704,6 @@ func changed(stream changeStream) string {
 	if stream.Decode(&event) != nil {
 		return ""
 	}
+
 	return event.Key.App
 }

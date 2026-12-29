@@ -25,6 +25,7 @@ const (
 // namespace is a one-application archive snapshot of the checkout fixture.
 func namespace(t *testing.T) store.ArchiveSnapshot {
 	t.Helper()
+
 	return store.ArchiveSnapshot{
 		Heads: []store.ArchiveHead{{Application: "checkout", Number: 1}},
 		Revisions: []store.Revision{{
@@ -37,32 +38,40 @@ func namespace(t *testing.T) store.ArchiveSnapshot {
 func archiveRoutes(store ArchiveStore, logs *bytes.Buffer, backup, restore string) *http.ServeMux {
 	mux := http.NewServeMux()
 	RegisterArchiveRoutes(mux, ArchiveOptions{Store: store, BackupToken: backup, RestoreToken: restore, Logger: slog.New(slog.NewJSONHandler(logs, nil))})
+
 	return mux
 }
 
 // post sends body to the route with the credential and records the response.
 func post(t *testing.T, mux http.Handler, route, credential string, body []byte) *httptest.ResponseRecorder {
 	t.Helper()
+
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, route, bytes.NewReader(body))
 	if credential != "" {
 		req.Header.Set("Authorization", "Bearer "+credential)
 	}
+
 	resp := httptest.NewRecorder()
 	mux.ServeHTTP(resp, req)
+
 	return resp
 }
 
 // Each route exists only with its own credential, and accepts only that one.
 func TestArchiveRoutesCredentials(t *testing.T) {
 	t.Parallel()
+
 	var logs bytes.Buffer
+
 	unconfigured := archiveRoutes(&fakeArchive{}, &logs, "", "")
 	if resp := post(t, unconfigured, restoreRoute, restoreFixture, nil); resp.Code != http.StatusNotFound {
 		t.Fatalf("restore without a credential = %d, want the route absent", resp.Code)
 	}
+
 	if resp := get(t, unconfigured, backupRoute, nil); resp.Code != http.StatusNotFound {
 		t.Fatalf("backup without a credential = %d, want the route absent", resp.Code)
 	}
+
 	mux := archiveRoutes(&fakeArchive{exported: namespace(t)}, &logs, backupFixture, restoreFixture)
 	for _, test := range []struct {
 		name       string
@@ -79,20 +88,24 @@ func TestArchiveRoutesCredentials(t *testing.T) {
 			if resp.Code != test.want {
 				t.Fatalf("status = %d, want %d", resp.Code, test.want)
 			}
+
 			if test.want == http.StatusUnauthorized && resp.Header().Get("WWW-Authenticate") != "Bearer" {
 				t.Fatal("a rejected credential must offer the Bearer scheme")
 			}
 		})
 	}
+
 	for _, credential := range []string{"", backupFixture, restoreFixture} {
 		want := http.StatusNoContent
 		if credential != restoreFixture {
 			want = http.StatusUnauthorized
 		}
+
 		data, err := archive.Encode(namespace(t))
 		if err != nil {
 			t.Fatal(err)
 		}
+
 		if resp := post(t, mux, restoreRoute, credential, data); resp.Code != want {
 			t.Fatalf("restore with credential %q = %d, want %d", credential, resp.Code, want)
 		}
@@ -103,6 +116,7 @@ func TestArchiveRoutesCredentials(t *testing.T) {
 // by its kind and otherwise logged.
 func TestArchiveRoutesBackup(t *testing.T) {
 	t.Parallel()
+
 	snapshot := namespace(t)
 	for _, test := range []struct {
 		name      string
@@ -124,23 +138,30 @@ func TestArchiveRoutesBackup(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+
 			var logs bytes.Buffer
+
 			resp := get(t, archiveRoutes(test.store, &logs, backupFixture, ""), backupRoute, map[string]string{"Authorization": "Bearer " + backupFixture})
 			if resp.Code != test.want {
 				t.Fatalf("status = %d, want %d; body = %q", resp.Code, test.want, resp.Body.String())
 			}
+
 			if test.body != "" && resp.Body.String() != test.body+"\n" {
 				t.Fatalf("body = %q, want %q", resp.Body.String(), test.body)
 			}
+
 			if strings.Contains(resp.Body.String(), errStorage.Error()) || strings.Contains(logs.String(), errStorage.Error()) != (test.logged != "") {
 				t.Fatalf("internal cause leaked into the body or the log disagrees: %q / %q", resp.Body.String(), logs.String())
 			}
+
 			if !test.decodable {
 				return
 			}
+
 			if resp.Header().Get("Content-Type") != "application/x-tar" {
 				t.Fatalf("content type = %q", resp.Header().Get("Content-Type"))
 			}
+
 			decoded, err := archive.Decode(bytes.NewReader(resp.Body.Bytes()))
 			if err != nil || len(decoded.Heads) != 1 || len(decoded.Revisions) != 1 || decoded.Revisions[0].Actor != "fixture" {
 				t.Fatalf("backup did not round-trip the namespace: %v, %+v", err, decoded)
@@ -153,10 +174,12 @@ func TestArchiveRoutesBackup(t *testing.T) {
 // what the store reports of the destination.
 func TestArchiveRoutesRestore(t *testing.T) {
 	t.Parallel()
+
 	valid, err := archive.Encode(namespace(t))
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	for _, test := range []struct {
 		name     string
 		store    *fakeArchive
@@ -196,16 +219,20 @@ func TestArchiveRoutesRestore(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var logs bytes.Buffer
+
 			resp := post(t, archiveRoutes(test.store, &logs, "", restoreFixture), restoreRoute, restoreFixture, test.body)
 			if resp.Code != test.want {
 				t.Fatalf("status = %d, want %d; body = %q", resp.Code, test.want, resp.Body.String())
 			}
+
 			if !strings.Contains(resp.Body.String(), test.detail) {
 				t.Fatalf("body = %q, want it to contain %q", resp.Body.String(), test.detail)
 			}
+
 			if len(test.store.restored) != test.restored {
 				t.Fatalf("store restored %d time(s), want %d", len(test.store.restored), test.restored)
 			}
+
 			if test.restored == 1 && (len(test.store.restored[0].Heads) != 1 || test.store.restored[0].Revisions[0].Actor != "fixture") {
 				t.Fatalf("store received %+v", test.store.restored[0])
 			}
@@ -213,9 +240,11 @@ func TestArchiveRoutesRestore(t *testing.T) {
 			if test.store.bounded != (test.restored == 1) {
 				t.Fatalf("restore ran under a bounded context = %v, want %v", test.store.bounded, test.restored == 1)
 			}
+
 			if strings.Contains(resp.Body.String(), errStorage.Error()) || strings.Contains(logs.String(), errStorage.Error()) != (test.logged == errStorage.Error()) {
 				t.Fatalf("internal cause leaked into the body or the log disagrees: %q / %q", resp.Body.String(), logs.String())
 			}
+
 			if test.logged != "" && !strings.Contains(logs.String(), test.logged) {
 				t.Fatalf("logs = %q, want the cause %q recorded", logs.String(), test.logged)
 			}
@@ -230,25 +259,33 @@ func TestArchiveRoutesRestoreLimitOnConnection(t *testing.T) {
 	backend := &fakeArchive{exported: snapshot}
 	server := httptest.NewServer(archiveRoutes(backend, &bytes.Buffer{}, backupFixture, restoreFixture))
 	t.Cleanup(server.Close)
+
 	body := struct{ io.Reader }{io.LimitReader(zeroReader{}, store.MaxArchiveBytes+1)}
+
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+restoreRoute, body)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	req.Header.Set("Authorization", "Bearer "+restoreFixture)
 	req.Header.Set("Content-Type", "application/x-tar")
+
 	resp, err := server.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	data, err := io.ReadAll(resp.Body)
+
 	closeErr := resp.Body.Close()
 	if err != nil || closeErr != nil {
 		t.Fatal(err, closeErr)
 	}
+
 	if resp.StatusCode != http.StatusRequestEntityTooLarge || !bytes.Contains(data, []byte("archive exceeds the size limit")) {
 		t.Fatalf("restore = %d %q", resp.StatusCode, data)
 	}
+
 	if len(backend.restored) != 0 {
 		t.Fatal("an oversized archive reached the store")
 	}

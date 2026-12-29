@@ -60,6 +60,7 @@ func (p ReadPolicy) Normalized() (ReadPolicy, error) {
 	if p == (ReadPolicy{}) {
 		return DefaultReadPolicy(), nil
 	}
+
 	switch {
 	case p.Timeout <= 0:
 		return ReadPolicy{}, fmt.Errorf("%w: timeout %s is not positive", ErrInvalidReadPolicy, p.Timeout)
@@ -70,6 +71,7 @@ func (p ReadPolicy) Normalized() (ReadPolicy, error) {
 	case p.AttemptTimeout > p.Timeout:
 		return ReadPolicy{}, fmt.Errorf("%w: attempt timeout %s exceeds timeout %s", ErrInvalidReadPolicy, p.AttemptTimeout, p.Timeout)
 	}
+
 	return p, nil
 }
 
@@ -91,20 +93,26 @@ func (p ReadPolicy) Retry(ctx context.Context, attempt Attempt) (Snapshot, error
 	if err != nil {
 		return Snapshot{}, err
 	}
+
 	ctx, cancel := context.WithTimeout(ctx, policy.Timeout)
 	defer cancel()
+
 	delay := backoffBase
+
 	for tries := 1; ; tries++ {
 		if err := ctx.Err(); err != nil {
 			return Snapshot{}, err
 		}
+
 		snapshot, err := attemptBounded(ctx, policy.AttemptTimeout, attempt)
 		if err == nil {
 			return snapshot, nil
 		}
+
 		if ctx.Err() != nil || tries == policy.MaxAttempts || !retryable(err) {
 			return Snapshot{}, err
 		}
+
 		timer := time.NewTimer(rand.N(delay)) //nolint:gosec // G404: backoff jitter need not be unpredictable
 		select {
 		case <-timer.C:
@@ -112,6 +120,7 @@ func (p ReadPolicy) Retry(ctx context.Context, attempt Attempt) (Snapshot, error
 			timer.Stop()
 			return Snapshot{}, ended(ctx.Err(), err)
 		}
+
 		delay = min(2*delay, backoffCap)
 	}
 }
@@ -128,13 +137,17 @@ func attemptBounded(ctx context.Context, timeout time.Duration, attempt Attempt)
 	attemptCtx, cancel := context.WithTimeout(ctx, timeout)
 	snapshot, err := attempt(attemptCtx)
 	expired := attemptCtx.Err()
+
 	cancel()
+
 	if ctx.Err() != nil {
 		return Snapshot{}, ended(ctx.Err(), err)
 	}
+
 	if err == nil {
 		err = expired
 	}
+
 	return snapshot, err
 }
 
@@ -144,6 +157,7 @@ func ended(ctxErr, cause error) error {
 	if cause == nil || cause == ctxErr { //nolint:errorlint // identity is the point: a cause that merely wraps the context error still carries something else to keep
 		return ctxErr
 	}
+
 	return fmt.Errorf("%w: %w", ctxErr, cause)
 }
 
@@ -162,10 +176,12 @@ func WithReadPolicy(reader Reader, policy ReadPolicy) (Reader, error) {
 	if reader == nil {
 		return nil, errors.New("reader is required")
 	}
+
 	normalized, err := policy.Normalized()
 	if err != nil {
 		return nil, err
 	}
+
 	return &boundedReader{reader: reader, policy: normalized}, nil
 }
 

@@ -62,13 +62,16 @@ func New(upstream, token string, policy ucs.ReadPolicy) (*Reader, error) {
 		(address.Scheme != "https" && (address.Scheme != "http" || !net.ParseIP(address.Hostname()).IsLoopback())) {
 		return nil, errors.New("upstream must be an HTTPS URL or numeric loopback HTTP URL")
 	}
+
 	if token == "" || strings.ContainsAny(token, " \t\r\n") {
 		return nil, errors.New("a valid upstream bearer token is required")
 	}
+
 	policy, err = policy.Normalized()
 	if err != nil {
 		return nil, fmt.Errorf("remote reader: %w", err)
 	}
+
 	return &Reader{upstream: *address, token: token, policy: policy, client: &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}, nil
@@ -99,17 +102,26 @@ func (r *Reader) Fetch(ctx context.Context, s ucs.Selector, etag string) (ucs.Sn
 	if err := s.Validate(); err != nil {
 		return ucs.Snapshot{}, "", false, err
 	}
-	var next string
-	var unchanged bool
+
+	var (
+		next      string
+		unchanged bool
+	)
+
 	snapshot, err := r.policy.Retry(ctx, func(ctx context.Context) (ucs.Snapshot, error) {
-		var snapshot ucs.Snapshot
-		var err error
+		var (
+			snapshot ucs.Snapshot
+			err      error
+		)
+
 		snapshot, next, unchanged, err = r.exchange(ctx, s, etag)
+
 		return snapshot, err
 	})
 	if err != nil {
 		return ucs.Snapshot{}, "", false, err
 	}
+
 	return snapshot, next, unchanged, nil
 }
 
@@ -119,31 +131,40 @@ func (r *Reader) Fetch(ctx context.Context, s ucs.Selector, etag string) (ucs.Sn
 // rejects the selector is ErrInvalidSelector.
 func (r *Reader) exchange(ctx context.Context, s ucs.Selector, etag string) (ucs.Snapshot, string, bool, error) {
 	target := r.upstream.JoinPath("v1", "config", url.PathEscape(s.Application))
+
 	query := url.Values{"zone": {s.Zone}, "host": {s.Host}}
 	if s.DC != "" {
 		query.Set("dc", s.DC)
 	}
+
 	target.RawQuery = query.Encode()
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
 		return ucs.Snapshot{}, "", false, err
 	}
+
 	req.Header.Set("Authorization", "Bearer "+r.token)
 	// The service spends at most what is left of this attempt.
 	if deadline, ok := ctx.Deadline(); ok {
 		req.Header.Set("X-UCS-Timeout-Ms", strconv.FormatInt(max(1, time.Until(deadline).Milliseconds()), 10))
 	}
+
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}
+
 	res, err := r.client.Do(req)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			return ucs.Snapshot{}, "", false, err
 		}
+
 		return ucs.Snapshot{}, "", false, errors.Join(ucs.ErrUnavailable, err)
 	}
+
 	defer func() { _ = res.Body.Close() }()
+
 	switch {
 	case res.StatusCode == http.StatusOK:
 		return r.decode(res)
@@ -152,12 +173,14 @@ func (r *Reader) exchange(ctx context.Context, s ucs.Selector, etag string) (ucs
 	}
 	// The token never reaches an error, whatever the service echoes back.
 	snippet := strings.ReplaceAll(discard(res.Body), r.token, "[redacted]")
+
 	detail := status(res, snippet)
 	switch {
 	case res.StatusCode == http.StatusBadRequest && strings.HasPrefix(snippet, invalidSelector):
 		if snippet == invalidSelector {
 			return ucs.Snapshot{}, "", false, ucs.ErrInvalidSelector
 		}
+
 		return ucs.Snapshot{}, "", false, fmt.Errorf("%w: %s", ucs.ErrInvalidSelector, detail)
 	case res.StatusCode == http.StatusUnauthorized, res.StatusCode == http.StatusForbidden:
 		return ucs.Snapshot{}, "", false, fmt.Errorf("%w: %s", ErrUnauthorized, detail)
@@ -166,6 +189,7 @@ func (r *Reader) exchange(ctx context.Context, s ucs.Selector, etag string) (ucs
 	case res.StatusCode >= 500, res.StatusCode == http.StatusTooManyRequests:
 		return ucs.Snapshot{}, "", false, fmt.Errorf("%w: %s", ucs.ErrUnavailable, detail)
 	}
+
 	return ucs.Snapshot{}, "", false, fmt.Errorf("upstream returned %s", detail)
 }
 
@@ -176,6 +200,7 @@ func status(res *http.Response, snippet string) string {
 	if snippet == "" {
 		return line
 	}
+
 	return line + ": " + snippet
 }
 
@@ -185,13 +210,16 @@ func (r *Reader) decode(res *http.Response) (ucs.Snapshot, string, bool, error) 
 	if err != nil || rev == 0 || res.Header.Get("ETag") == "" {
 		return ucs.Snapshot{}, "", false, errors.New("invalid upstream revision metadata")
 	}
+
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxYAMLBytes+1))
 	if err != nil {
 		return ucs.Snapshot{}, "", false, errors.Join(ucs.ErrUnavailable, err)
 	}
+
 	if len(data) == 0 || len(data) > maxYAMLBytes {
 		return ucs.Snapshot{}, "", false, errors.New("invalid upstream YAML length")
 	}
+
 	return ucs.Snapshot{Revision: rev, YAML: data}, res.Header.Get("ETag"), false, nil
 }
 
@@ -202,6 +230,7 @@ func discard(body io.Reader) string {
 	head := make([]byte, maxSnippetBytes+1)
 	n, _ := io.ReadFull(body, head)
 	_, _ = io.CopyN(io.Discard, body, maxDrainBytes)
+
 	return excerpt(head[:n])
 }
 
@@ -210,6 +239,7 @@ func discard(body io.Reader) string {
 // that an error message stays short and sane whatever the upstream wrote.
 func excerpt(body []byte) string {
 	var text strings.Builder
+
 	for _, r := range string(body) {
 		switch {
 		case unicode.IsSpace(r):
@@ -220,18 +250,24 @@ func excerpt(body []byte) string {
 			text.WriteRune(r)
 		}
 	}
+
 	line := strings.Join(strings.Fields(text.String()), " ")
+
 	var cut strings.Builder
+
 	truncated := len(body) > maxSnippetBytes
 	for _, r := range line {
 		if size := utf8.RuneLen(r); cut.Len()+size > maxSnippetBytes {
 			truncated = true
 			break
 		}
+
 		cut.WriteRune(r)
 	}
+
 	if truncated {
 		cut.WriteString("...")
 	}
+
 	return cut.String()
 }

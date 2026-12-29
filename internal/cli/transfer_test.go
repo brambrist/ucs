@@ -45,28 +45,35 @@ type adminServer struct {
 
 func newAdminServer(t *testing.T, answer func(capturedRequest) reply) *adminServer {
 	t.Helper()
+
 	server := &adminServer{requests: make(chan capturedRequest, 16)}
 	server.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
+
 		captured := capturedRequest{method: r.Method, path: r.URL.Path, header: r.Header.Clone(), body: body}
 		server.requests <- captured
+
 		response := answer(captured)
 		if response.contentType != "" {
 			w.Header().Set("Content-Type", response.contentType)
 		}
+
 		if response.etag != "" {
 			w.Header().Set("ETag", response.etag)
 		}
+
 		w.WriteHeader(response.status)
 		_, _ = w.Write([]byte(response.body))
 	}))
 	t.Cleanup(server.Close)
+
 	return server
 }
 
 // received waits for the command's request.
 func (s *adminServer) received(t *testing.T) capturedRequest {
 	t.Helper()
+
 	select {
 	case request := <-s.requests:
 		return request
@@ -93,6 +100,7 @@ func (o *outputs) streams(stdin string) Streams {
 // namespaceArchive is a valid archive of a one-application namespace.
 func namespaceArchive(t *testing.T) []byte {
 	t.Helper()
+
 	data, err := archive.Encode(store.ArchiveSnapshot{
 		Heads: []store.ArchiveHead{{Application: "checkout", Number: 1}},
 		Revisions: []store.Revision{{
@@ -103,6 +111,7 @@ func namespaceArchive(t *testing.T) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	return data
 }
 
@@ -111,10 +120,12 @@ func namespaceArchive(t *testing.T) []byte {
 func TestUpload(t *testing.T) {
 	t.Parallel()
 	fixture := checkoutFixture(t)
+
 	sourcePath := filepath.Join(t.TempDir(), "checkout.yaml")
 	if err := os.WriteFile(sourcePath, fixture, 0o600); err != nil {
 		t.Fatal(err)
 	}
+
 	for _, test := range []struct {
 		name               string
 		args               []string
@@ -145,25 +156,32 @@ func TestUpload(t *testing.T) {
 				if test.method == http.MethodPost {
 					status = http.StatusCreated
 				}
+
 				return reply{status: status, etag: test.etag}
 			})
+
 			var out outputs
 			if err := Run(t.Context(), test.args, fixedEnv(server.env("UCS_ADMIN_TOKEN")), out.streams(test.stdin)); err != nil {
 				t.Fatalf("Run() = %v", err)
 			}
+
 			request := server.received(t)
 			if request.method != test.method || request.path != test.path {
 				t.Errorf("request = %s %s, want %s %s", request.method, request.path, test.method, test.path)
 			}
+
 			if got := request.header.Get("Authorization"); got != "Bearer "+credential {
 				t.Errorf("Authorization = %q", got)
 			}
+
 			if got := request.header.Get(test.preconditionHeader); got != test.precondition || request.header.Get("Content-Type") != "application/yaml" {
 				t.Errorf("precondition %s = %q, content type %q", test.preconditionHeader, got, request.header.Get("Content-Type"))
 			}
+
 			if !bytes.Equal(request.body, fixture) {
 				t.Errorf("body = %q, want the source", request.body)
 			}
+
 			if !strings.Contains(out.stderr.String(), test.etag) || out.stdout.Len() != 0 {
 				t.Errorf("stdout = %q, stderr = %q; want the ETag reported on stderr and nothing on stdout", out.stdout.String(), out.stderr.String())
 			}
@@ -177,6 +195,7 @@ func TestUpload(t *testing.T) {
 func TestDownload(t *testing.T) {
 	t.Parallel()
 	fixture := checkoutFixture(t)
+
 	current := reply{status: http.StatusOK, contentType: "application/yaml", etag: `"r3"`, body: string(fixture)}
 	for _, test := range []struct {
 		name     string
@@ -220,41 +239,53 @@ func TestDownload(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			server := newAdminServer(t, func(capturedRequest) reply { return test.answer })
+
 			var out outputs
+
 			err := Run(t.Context(), test.args, fixedEnv(server.env("UCS_ADMIN_TOKEN")), out.streams(""))
 			if request := server.received(t); request.method != http.MethodGet || request.path != test.wantPath ||
 				request.header.Get("Authorization") != "Bearer "+credential {
 				t.Errorf("request = %s %s with %q credential", request.method, request.path, request.header.Get("Authorization"))
 			}
+
 			if test.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), test.wantErr) {
 					t.Fatalf("Run() = %v, want an error containing %q", err, test.wantErr)
 				}
+
 				if out.stdout.Len() != 0 {
 					t.Fatalf("a failed download wrote %q to stdout", out.stdout.String())
 				}
+
 				return
 			}
+
 			if err != nil {
 				t.Fatalf("Run() = %v", err)
 			}
+
 			if out.stdout.String() != string(fixture) {
 				t.Fatalf("stdout = %q, want the source %q", out.stdout.String(), fixture)
 			}
+
 			if !strings.Contains(out.stderr.String(), test.answer.etag) || strings.Contains(out.stderr.String(), credential) {
 				t.Fatalf("stderr = %q, want the ETag reported and no credential", out.stderr.String())
 			}
 		})
 	}
+
 	t.Run("to a file", func(t *testing.T) {
 		t.Parallel()
 		server := newAdminServer(t, func(capturedRequest) reply { return current })
 		path := filepath.Join(t.TempDir(), "download.yaml")
+
 		var out outputs
 		if err := Run(t.Context(), []string{"download", "checkout", "--out", path}, fixedEnv(server.env("UCS_ADMIN_TOKEN")), out.streams("")); err != nil {
 			t.Fatalf("Run() = %v", err)
 		}
+
 		server.received(t)
+
 		if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, fixture) || out.stdout.Len() != 0 {
 			t.Fatalf("file = %q, %v; stdout = %q", data, err, out.stdout.String())
 		}
@@ -262,15 +293,19 @@ func TestDownload(t *testing.T) {
 	t.Run("failed download keeps the destination", func(t *testing.T) {
 		t.Parallel()
 		server := newAdminServer(t, func(capturedRequest) reply { return reply{status: http.StatusServiceUnavailable, body: "unavailable"} })
+
 		path := filepath.Join(t.TempDir(), "download.yaml")
 		if err := os.WriteFile(path, []byte("previous"), 0o600); err != nil {
 			t.Fatal(err)
 		}
+
 		err := Run(t.Context(), []string{"download", "checkout", "--out", path}, fixedEnv(server.env("UCS_ADMIN_TOKEN")), discardStreams())
 		if err == nil || !strings.Contains(err.Error(), "HTTP 503: unavailable") {
 			t.Fatalf("Run() = %v, want the server's status and detail", err)
 		}
+
 		server.received(t)
+
 		if data, err := os.ReadFile(path); err != nil || string(data) != "previous" {
 			t.Fatalf("destination = %q, %v, want the previous content", data, err)
 		}
@@ -283,6 +318,7 @@ func TestDownload(t *testing.T) {
 func TestBackup(t *testing.T) {
 	t.Parallel()
 	data := namespaceArchive(t)
+
 	valid := reply{status: http.StatusOK, contentType: "application/x-tar", body: string(data)}
 	for _, test := range []struct {
 		name    string
@@ -309,32 +345,41 @@ func TestBackup(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			server := newAdminServer(t, func(capturedRequest) reply { return test.answer })
+
 			var out outputs
+
 			err := Run(t.Context(), test.args, fixedEnv(server.env("UCS_BACKUP_TOKEN")), out.streams(""))
 			if request := server.received(t); request.method != http.MethodGet || request.path != "/admin/v1/backup" ||
 				request.header.Get("Authorization") != "Bearer "+credential {
 				t.Errorf("request = %s %s with %q credential", request.method, request.path, request.header.Get("Authorization"))
 			}
+
 			if test.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), test.wantErr) || out.stdout.Len() != 0 {
 					t.Fatalf("Run() = %v, stdout %q; want an error containing %q and no output", err, out.stdout.String(), test.wantErr)
 				}
+
 				return
 			}
+
 			if err != nil || out.stdout.Bytes() == nil || !bytes.Equal(out.stdout.Bytes(), data) {
 				t.Fatalf("Run() = %v, stdout = %d bytes; want the archive of %d bytes", err, out.stdout.Len(), len(data))
 			}
 		})
 	}
+
 	t.Run("to a file", func(t *testing.T) {
 		t.Parallel()
 		server := newAdminServer(t, func(capturedRequest) reply { return valid })
 		path := filepath.Join(t.TempDir(), "backup.tar")
+
 		var out outputs
 		if err := Run(t.Context(), []string{"backup", "--out", path}, fixedEnv(server.env("UCS_BACKUP_TOKEN")), out.streams("")); err != nil {
 			t.Fatalf("Run() = %v", err)
 		}
+
 		server.received(t)
+
 		if saved, err := os.ReadFile(path); err != nil || !bytes.Equal(saved, data) || out.stdout.Len() != 0 {
 			t.Fatalf("file = %d bytes, %v; stdout = %q; want the archive and no stdout", len(saved), err, out.stdout.String())
 		}
@@ -345,10 +390,12 @@ func TestBackup(t *testing.T) {
 func TestRestore(t *testing.T) {
 	t.Parallel()
 	data := namespaceArchive(t)
+
 	path := filepath.Join(t.TempDir(), "backup.tar")
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
+
 	for _, test := range []struct {
 		name     string
 		args     []string
@@ -375,21 +422,27 @@ func TestRestore(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			server := newAdminServer(t, func(capturedRequest) reply { return test.answer })
+
 			var out outputs
+
 			err := Run(t.Context(), test.args, fixedEnv(server.env("UCS_RESTORE_TOKEN")), out.streams(test.stdin))
 			if request := server.received(t); request.method != http.MethodPost || request.path != "/admin/v1/restore" ||
 				request.header.Get("Authorization") != "Bearer "+credential || request.header.Get("Content-Type") != "application/x-tar" || !bytes.Equal(request.body, data) {
 				t.Errorf("request = %s %s, %q, %q, %d body bytes", request.method, request.path, request.header.Get("Authorization"), request.header.Get("Content-Type"), len(request.body))
 			}
+
 			if test.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), test.wantErr) {
 					t.Fatalf("Run() = %v, want an error containing %q", err, test.wantErr)
 				}
+
 				return
 			}
+
 			if err != nil {
 				t.Fatalf("Run() = %v", err)
 			}
+
 			if !strings.Contains(out.stderr.String(), test.reported) || out.stdout.Len() != 0 {
 				t.Fatalf("stdout = %q, stderr = %q", out.stdout.String(), out.stderr.String())
 			}
@@ -401,6 +454,7 @@ func TestRestore(t *testing.T) {
 // on one line, with the client's own credential never echoed back.
 func TestResponseErrorDetail(t *testing.T) {
 	t.Parallel()
+
 	for _, test := range []struct {
 		name       string
 		status     int
@@ -446,12 +500,15 @@ func TestResponseErrorDetail(t *testing.T) {
 			server := newAdminServer(t, func(capturedRequest) reply { return reply{status: test.status, body: test.body} })
 			err := Run(t.Context(), []string{"download", "checkout"}, fixedEnv(server.env("UCS_ADMIN_TOKEN")), discardStreams())
 			server.received(t)
+
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("Run() = %v, want an error containing %q", err, test.want)
 			}
+
 			if test.wantAbsent != "" && strings.Contains(err.Error(), test.wantAbsent) {
 				t.Fatalf("Run() = %v, want it without %q", err, test.wantAbsent)
 			}
+
 			if strings.Contains(err.Error(), "\n") || len(err.Error()) > len(test.want)+len(strconv.Itoa(test.status)) {
 				t.Fatalf("error = %q, want one bounded line", err)
 			}
@@ -467,16 +524,20 @@ func TestRequestFailureCarriesCause(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	closed := listener.Addr().String()
 	if err := listener.Close(); err != nil {
 		t.Fatal(err)
 	}
+
 	env := map[string]string{"UCS_ADMIN_URL": "http://" + closed, "UCS_ADMIN_TOKEN": credential}
 	err = Run(t.Context(), []string{"download", "checkout"}, fixedEnv(env), discardStreams())
+
 	var opErr *net.OpError
 	if !strings.Contains(err.Error(), "administration request failed") || !errors.As(err, &opErr) {
 		t.Fatalf("Run() = %v, want the transport failure wrapped", err)
 	}
+
 	if strings.Contains(err.Error(), credential) {
 		t.Fatalf("Run() = %v leaks the credential", err)
 	}

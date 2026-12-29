@@ -19,6 +19,7 @@ func (r *failingOnce) Resolve(context.Context, ucs.Selector) (ucs.Snapshot, erro
 	if r.calls == 1 {
 		return ucs.Snapshot{}, ucs.ErrUnavailable
 	}
+
 	return ucs.Snapshot{Revision: 2, YAML: []byte("http: {retries: 3}\n")}, nil
 }
 
@@ -68,11 +69,13 @@ features: {coupons: true, legacy: null}
 // around every call.
 func ExampleWithReadPolicy() {
 	storage := &failingOnce{}
+
 	reader, err := ucs.WithReadPolicy(storage, ucs.ReadPolicy{})
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
+
 	snapshot, err := reader.Resolve(context.Background(), ucs.Selector{Application: "checkout"})
 	fmt.Printf("revision %d after %d attempts, err %v\n", snapshot.Revision, storage.calls, err)
 
@@ -119,6 +122,7 @@ func ExampleSelector_Parents() {
 	for _, parent := range host.Parents() {
 		fmt.Printf("%+v\n", parent)
 	}
+
 	fmt.Println(len(ucs.Selector{Application: "checkout"}.Parents()))
 	// Output:
 	// {Application:checkout DC:east Zone:dc1 Host:}

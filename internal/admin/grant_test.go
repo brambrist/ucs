@@ -11,6 +11,7 @@ import (
 // declares and a host grant names the host's zone.
 func TestOverrideGrantValidate(t *testing.T) {
 	t.Parallel()
+
 	for _, test := range []struct {
 		name  string
 		grant OverrideGrant
@@ -25,13 +26,16 @@ func TestOverrideGrantValidate(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+
 			err := test.grant.Validate()
 			if test.want == "" {
 				if err != nil {
 					t.Fatalf("Validate() = %v, want nil", err)
 				}
+
 				return
 			}
+
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("Validate() = %v, want an error containing %q", err, test.want)
 			}
@@ -44,6 +48,7 @@ func TestOverrideGrantValidate(t *testing.T) {
 // not reach its zone.
 func TestPermitsExactLocality(t *testing.T) {
 	t.Parallel()
+
 	grants := []OverrideGrant{
 		{Class: ClassBusiness},
 		{Class: ClassSystem, Zone: "dc1"},
@@ -65,11 +70,13 @@ func TestPermitsExactLocality(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+
 			if got := permits(grants, test.selector, test.class); got != test.want {
 				t.Fatalf("permits() = %v, want %v", got, test.want)
 			}
 		})
 	}
+
 	if permits(nil, ucs.Selector{Application: "checkout"}, ClassBusiness) || permits([]OverrideGrant{}, ucs.Selector{}, ClassBusiness) {
 		t.Fatal("no grants permit a change")
 	}

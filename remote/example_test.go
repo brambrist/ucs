@@ -43,20 +43,26 @@ func ExampleNew() {
 // unchanged, while that revision is current. Resolve is the same call without
 // the ETag. A 404 is ucs.ErrMissing, which every reader of the module shares.
 func ExampleReader_Fetch() {
-	const representation = "http: {retries: 3}\n"
-	const etag = `"r7-5132493323a7214d08c411fdfe3fdf97f569b0794506cef8d66d0b3638713466"`
+	const (
+		representation = "http: {retries: 3}\n"
+		etag           = `"r7-5132493323a7214d08c411fdfe3fdf97f569b0794506cef8d66d0b3638713466"`
+	)
+
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/config/checkout" {
 			http.Error(w, "configuration missing", http.StatusNotFound)
 			return
 		}
+
 		w.Header().Set("Content-Type", "application/yaml")
 		w.Header().Set("ETag", etag)
 		w.Header().Set("X-UCS-Revision", "7")
+
 		if r.Header.Get("If-None-Match") == etag {
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
+
 		_, _ = fmt.Fprint(w, representation)
 	}))
 	defer service.Close()
@@ -66,6 +72,7 @@ func ExampleReader_Fetch() {
 		fmt.Println(err)
 		return
 	}
+
 	selector := ucs.Selector{Application: "checkout"}
 
 	snapshot, served, unchanged, err := reader.Fetch(context.Background(), selector, "")

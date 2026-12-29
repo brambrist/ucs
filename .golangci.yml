@@ -59,10 +59,19 @@ linters:
     - revive
     - sloglint
     - nolintlint
+    - wsl_v5          # blank lines between statement groups
 
   settings:
     misspell:
       locale: US
+
+    wsl_v5:
+      # github.com/bombsimon/wsl/v5, the major golangci-lint v2 bundles under
+      # this name (the plain `wsl` is the deprecated v4). The library's default
+      # preset runs whole, with no check disabled: once applied, its blank-line
+      # rules left gofumpt and goimports nothing to change, and the
+      # table-driven tests need no test-file exclusion.
+      default: default
 
     gosec:
       # G304 (file inclusion via variable) is excluded because every path that

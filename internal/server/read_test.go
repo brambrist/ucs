@@ -25,12 +25,15 @@ func serving(snapshot ucs.Snapshot, err error) *fakeReader {
 // get records the response of handler to a GET on target.
 func get(t *testing.T, handler http.Handler, target string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
+
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
 	for name, value := range headers {
 		req.Header.Set(name, value)
 	}
+
 	resp := httptest.NewRecorder()
 	handler.ServeHTTP(resp, req)
+
 	return resp
 }
 
@@ -43,6 +46,7 @@ const (
 
 func TestReadRoute(t *testing.T) {
 	t.Parallel()
+
 	authenticated := map[string]string{bearerHeaderKey: bearerFixture}
 	for _, test := range []struct {
 		name    string
@@ -114,16 +118,20 @@ func TestReadRoute(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+
 			handler := readHandlerWithScopes(test.reader, map[ucs.Selector]struct{}{
 				{Application: "checkout"}: {}, {Application: "checkout", Zone: "dc1"}: {},
 			}, test.token)
+
 			resp := get(t, handler, test.target, test.headers)
 			if resp.Code != test.want {
 				t.Fatalf("status = %d, want %d; body = %q", resp.Code, test.want, resp.Body.String())
 			}
+
 			if !strings.Contains(resp.Body.String(), test.body) {
 				t.Fatalf("body = %q, want it to contain %q", resp.Body.String(), test.body)
 			}
+
 			if test.want == http.StatusUnauthorized && resp.Header().Get("WWW-Authenticate") != "Bearer" {
 				t.Fatal("a rejected credential must offer the Bearer scheme")
 			}
@@ -135,13 +143,18 @@ func TestReadRoute(t *testing.T) {
 // answers If-None-Match with 304 instead of the body.
 func TestReadRouteRepresentationHeaders(t *testing.T) {
 	t.Parallel()
+
 	handler := readHandler(serving(served, nil), ucs.Selector{Application: "checkout"}, "workload-fixture")
+
 	const target = "/v1/config/checkout"
+
 	resp := get(t, handler, target, map[string]string{bearerHeaderKey: bearerFixture})
+
 	etag := resp.Header().Get("ETag")
 	if resp.Code != http.StatusOK || etag == "" || !strings.HasPrefix(etag, `"r7-`) {
 		t.Fatalf("status = %d, ETag = %q, want 200 and the ETag of revision 7", resp.Code, etag)
 	}
+
 	for header, want := range map[string]string{
 		"X-UCS-Revision": "7", "Content-Type": "application/yaml", "Cache-Control": "private, no-store",
 	} {
@@ -149,13 +162,16 @@ func TestReadRouteRepresentationHeaders(t *testing.T) {
 			t.Errorf("%s = %q, want %q", header, got, want)
 		}
 	}
+
 	if body := resp.Body.String(); body != string(served.YAML) {
 		t.Fatalf("body = %q, want the resolved YAML %q", body, served.YAML)
 	}
+
 	unchanged := get(t, handler, target, map[string]string{bearerHeaderKey: bearerFixture, "If-None-Match": etag})
 	if unchanged.Code != http.StatusNotModified || unchanged.Body.Len() != 0 {
 		t.Fatalf("conditional read = %d with %d body bytes, want 304 without a body", unchanged.Code, unchanged.Body.Len())
 	}
+
 	changed := get(t, handler, target, map[string]string{bearerHeaderKey: bearerFixture, "If-None-Match": `"r6-stale"`})
 	if changed.Code != http.StatusOK {
 		t.Fatalf("conditional read for another representation = %d, want the body again", changed.Code)
@@ -166,7 +182,9 @@ func TestReadRouteRepresentationHeaders(t *testing.T) {
 // then every selector.
 func TestReadRouteWithoutCredential(t *testing.T) {
 	t.Parallel()
+
 	handler := readHandlerWithScopes(serving(served, nil), nil, "")
+
 	for _, test := range []struct {
 		host string
 		want int
@@ -184,6 +202,7 @@ func TestReadRouteWithoutCredential(t *testing.T) {
 			req.Host = test.host
 			resp := httptest.NewRecorder()
 			handler.ServeHTTP(resp, req)
+
 			if resp.Code != test.want {
 				t.Fatalf("Host %q: status = %d, want %d", test.host, resp.Code, test.want)
 			}
@@ -204,6 +223,7 @@ type singleAttempt struct {
 func (r *singleAttempt) Resolve(ctx context.Context, _ ucs.Selector) (ucs.Snapshot, error) {
 	r.policyReads++
 	r.ctx, r.bounded = ctx, false
+
 	return served, nil
 }
 
@@ -211,6 +231,7 @@ func (r *singleAttempt) ResolveOnce(ctx context.Context, _ ucs.Selector) (ucs.Sn
 	r.singleReads++
 	r.ctx = ctx
 	r.deadline, r.bounded = ctx.Deadline()
+
 	return served, nil
 }
 
@@ -223,6 +244,7 @@ func (r *singleAttempt) ResolveOnce(ctx context.Context, _ ucs.Selector) (ucs.Sn
 // time the response is written, and a clock check after the fact would flake.
 func TestReadRouteForwardedDeadline(t *testing.T) {
 	t.Parallel()
+
 	for _, test := range []struct {
 		name        string
 		header      string
@@ -241,25 +263,32 @@ func TestReadRouteForwardedDeadline(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+
 			reader := &singleAttempt{fakeReader: *serving(served, nil)}
+
 			headers := map[string]string{bearerHeaderKey: bearerFixture}
 			if test.header != "" {
 				headers["X-UCS-Timeout-Ms"] = test.header
 			}
+
 			handler := readHandler(reader, ucs.Selector{Application: "checkout"}, "workload-fixture")
 			started := time.Now()
 			resp := get(t, handler, "/v1/config/checkout", headers)
 			finished := time.Now()
+
 			if resp.Code != test.want {
 				t.Fatalf("status = %d, want %d; body = %q", resp.Code, test.want, resp.Body.String())
 			}
+
 			if reader.policyReads != test.policyReads || reader.singleReads != test.singleReads {
 				t.Fatalf("reads = %d under the policy, %d single attempts; want %d and %d",
 					reader.policyReads, reader.singleReads, test.policyReads, test.singleReads)
 			}
+
 			if reader.bounded != (test.forwarded != 0) {
 				t.Fatalf("read bounded by a deadline = %v, want %v", reader.bounded, test.forwarded != 0)
 			}
+
 			if !reader.bounded {
 				return
 			}
@@ -269,6 +298,7 @@ func TestReadRouteForwardedDeadline(t *testing.T) {
 				t.Fatalf("deadline = %s, want %s after an instant between %s and %s",
 					deadline, test.forwarded, started, finished)
 			}
+
 			if err := reader.ctx.Err(); !errors.Is(err, context.Canceled) {
 				t.Fatalf("the read's context ends with %v once the request is served, want canceled", err)
 			}
@@ -280,7 +310,9 @@ func TestReadRouteForwardedDeadline(t *testing.T) {
 // header is ignored as before the interface replaced the concrete type.
 func TestReadRouteForwardedDeadlineNeedsSingleAttempt(t *testing.T) {
 	t.Parallel()
+
 	reader := serving(served, nil)
+
 	resp := get(t, readHandler(reader, ucs.Selector{Application: "checkout"}, "workload-fixture"), "/v1/config/checkout",
 		map[string]string{bearerHeaderKey: bearerFixture, "X-UCS-Timeout-Ms": "garbage"})
 	if resp.Code != http.StatusOK {

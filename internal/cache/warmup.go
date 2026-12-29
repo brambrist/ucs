@@ -29,13 +29,16 @@ func WarmServer(ctx context.Context, scan ScanCurrent, maxEntries, maxBytes int)
 	if scan == nil || maxEntries < 1 || maxBytes < 1 {
 		return nil, errors.New("server warmup requires a scanner and positive cache limits")
 	}
+
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+
 	set := &WarmSet{entries: make(map[ucs.Selector]ucs.Snapshot), all: true}
 	if err := set.refresh(ctx, scan, maxEntries, maxBytes); err != nil {
 		return nil, err
 	}
+
 	return set, nil
 }
 
@@ -50,12 +53,15 @@ func (set *WarmSet) Refresh(ctx context.Context, apps map[string]struct{}, scan 
 		if _, affected := apps[key.Application]; affected {
 			continue
 		}
+
 		next.entries[key] = v
 		next.used += len(v.YAML)
 	}
+
 	if err := next.refresh(ctx, scan, maxEntries, maxBytes); err != nil {
 		return nil, err
 	}
+
 	return next, nil
 }
 
@@ -64,23 +70,29 @@ func (set *WarmSet) refresh(ctx context.Context, scan ScanCurrent, maxEntries, m
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+
 		if err := s.Validate(); err != nil {
 			return err
 		}
+
 		if _, exists := set.entries[s]; exists {
 			return fmt.Errorf("duplicate warmup selector %v", s)
 		}
+
 		if len(set.entries) >= maxEntries || len(v.YAML) > maxBytes-set.used {
 			return errors.New("server warmup exceeds cache capacity")
 		}
+
 		set.used += len(v.YAML)
 		v.YAML = bytes.Clone(v.YAML)
 		set.entries[s] = v
+
 		return nil
 	})
 	if err != nil {
 		return err
 	}
+
 	return ctx.Err()
 }
 
@@ -89,17 +101,22 @@ func WarmSelector(ctx context.Context, reader ucs.Reader, s ucs.Selector) (*Warm
 	if err := s.Validate(); err != nil {
 		return nil, err
 	}
+
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+
 	v, err := reader.Resolve(ctx, s)
 	if err != nil {
 		return nil, err
 	}
+
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+
 	v.YAML = bytes.Clone(v.YAML)
+
 	return &WarmSet{entries: map[ucs.Selector]ucs.Snapshot{s: v}, used: len(v.YAML)}, nil
 }
 
@@ -113,15 +130,18 @@ func (set *WarmSet) Lookup(s ucs.Selector) (ucs.Snapshot, bool) {
 	if s.Validate() != nil {
 		return ucs.Snapshot{}, false
 	}
+
 	if v, ok := set.entries[s]; ok || !set.all {
 		v.YAML = bytes.Clone(v.YAML)
 		return v, ok
 	}
+
 	for _, parent := range s.Parents() {
 		if v, ok := set.entries[parent]; ok {
 			v.YAML = bytes.Clone(v.YAML)
 			return v, true
 		}
 	}
+
 	return ucs.Snapshot{}, false
 }

@@ -30,6 +30,7 @@ func ungranted(repo *fakeStore) SourceOptions { return scoped(repo) }
 // that is not configured authenticates nobody.
 func TestSourceRoutesRequireCredential(t *testing.T) {
 	t.Parallel()
+
 	for _, test := range []struct {
 		name   string
 		opts   func(*fakeStore) SourceOptions
@@ -49,17 +50,22 @@ func TestSourceRoutesRequireCredential(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+
 			repo := &fakeStore{}
 			r := newRoutes(t, test.opts(repo))
+
 			call := req(http.MethodGet, item).as(test.token)
 			if test.header != "" {
 				call.header("Authorization", test.header)
 			}
+
 			resp := r.serve(t, call)
 			expect(t, resp, http.StatusUnauthorized, "")
+
 			if resp.Header().Get("WWW-Authenticate") != "Bearer" || resp.Header().Get("Cache-Control") != "private, no-store" {
 				t.Fatalf("a rejected credential must offer the Bearer scheme and forbid caching: %v", resp.Header())
 			}
+
 			if repo.published != nil {
 				t.Fatal("an unauthenticated request published")
 			}
@@ -71,6 +77,7 @@ func TestSourceRoutesRequireCredential(t *testing.T) {
 // it, whichever way the credential is scoped.
 func TestSourceRoutesRejectOtherApplications(t *testing.T) {
 	t.Parallel()
+
 	const other = applicationBase + "/other"
 	for _, test := range []struct {
 		name string
@@ -107,8 +114,10 @@ func TestSourceRoutesScopeOfGrants(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+
 		return repo
 	}
+
 	patch := "global: {features: {coupons: false}}"
 	for _, test := range []struct {
 		name   string
@@ -155,10 +164,12 @@ func TestSourceRoutesScopeOfGrants(t *testing.T) {
 			t.Parallel()
 			repo := created(t)
 			r := newRoutes(t, test.opts(repo))
+
 			resp := r.serve(t, test.call)
 			if resp.Code != test.status {
 				t.Fatalf("status = %d, want %d; body = %q", resp.Code, test.status, resp.Body.String())
 			}
+
 			if test.status == http.StatusForbidden && len(repo.published) != 1 {
 				t.Fatalf("a forbidden request published %+v", repo.published[1:])
 			}
@@ -171,7 +182,9 @@ func TestSourceRoutesScopeOfGrants(t *testing.T) {
 func TestSourceRoutesPreconditions(t *testing.T) {
 	t.Parallel()
 	fixture := checkout(t)
+
 	const precondition = "If-Match"
+
 	for _, test := range []struct {
 		name   string
 		opts   func(*fakeStore) SourceOptions
@@ -191,11 +204,14 @@ func TestSourceRoutesPreconditions(t *testing.T) {
 			expect(t, newRoutes(t, test.opts(&fakeStore{})).serve(t, test.call), test.status, "")
 		})
 	}
+
 	for _, tag := range []string{`"x1"`, `r1`, `"r0"`, `"r01"`, `"r-1"`, `W/"r1"`, `"r1`, `*`, `"r18446744073709551616"`} {
 		t.Run("malformed If-Match "+tag, func(t *testing.T) {
 			t.Parallel()
+
 			repo := &fakeStore{}
 			r := newRoutes(t, fullSource(repo))
+
 			for _, call := range []*request{
 				req(http.MethodPut, item).send(string(fixture)),
 				req(http.MethodDelete, item),
@@ -205,27 +221,34 @@ func TestSourceRoutesPreconditions(t *testing.T) {
 				call.header(precondition, tag)
 				expect(t, r.serve(t, call), http.StatusPreconditionFailed, "")
 			}
+
 			if repo.published != nil {
 				t.Fatalf("a malformed precondition published %+v", repo.published)
 			}
 		})
 	}
+
 	t.Run("two If-Match headers", func(t *testing.T) {
 		t.Parallel()
+
 		call := req(http.MethodDelete, item).repeated(precondition, `"r1"`, `"r1"`)
 		expect(t, newRoutes(t, fullSource(&fakeStore{})).serve(t, call), http.StatusPreconditionFailed, "")
 	})
+
 	for _, tag := range []string{`"r1"`, `"r0"`} {
 		t.Run("create with If-None-Match "+tag, func(t *testing.T) {
 			t.Parallel()
+
 			call := req(http.MethodPost, applicationBase).header("If-None-Match", tag).send(string(fixture))
 			expect(t, newRoutes(t, fullSource(&fakeStore{})).serve(t, call), http.StatusPreconditionFailed, "")
 		})
 	}
+
 	expect(t, newRoutes(t, fullSource(&fakeStore{})).serve(t, req(http.MethodPost, applicationBase).send(string(fixture))),
 		http.StatusPreconditionRequired, "")
 	t.Run("two If-None-Match headers", func(t *testing.T) {
 		t.Parallel()
+
 		call := req(http.MethodPost, applicationBase).repeated("If-None-Match", "*", "*").send(string(fixture))
 		expect(t, newRoutes(t, fullSource(&fakeStore{})).serve(t, call), http.StatusPreconditionFailed, "")
 	})
@@ -238,6 +261,7 @@ func TestSourceRoutesStalePrecondition(t *testing.T) {
 	fixture := checkout(t)
 	repo := &fakeStore{}
 	r := newRoutes(t, fullSource(repo))
+
 	stale := func(call *request) { call.header("If-Match", `"r1"`) }
 	for _, call := range []*request{
 		req(http.MethodPut, item).send(string(fixture)),
@@ -249,15 +273,19 @@ func TestSourceRoutesStalePrecondition(t *testing.T) {
 		stale(call)
 		expect(t, r.serve(t, call), http.StatusPreconditionFailed, "")
 	}
+
 	if repo.published != nil {
 		t.Fatalf("a request on an application without revisions published %+v", repo.published)
 	}
+
 	if _, err := repo.Publish(t.Context(), store.Mutation{Application: "checkout", Actor: "fixture", Operation: store.Create, YAML: fixture}); err != nil {
 		t.Fatal(err)
 	}
+
 	if _, err := repo.Publish(t.Context(), store.Mutation{Application: "checkout", Actor: "fixture", Operation: store.Update, Expected: 1, YAML: fixture}); err != nil {
 		t.Fatal(err)
 	}
+
 	for _, call := range []*request{
 		req(http.MethodPut, item).send(string(fixture)),
 		req(http.MethodDelete, item),
@@ -268,6 +296,7 @@ func TestSourceRoutesStalePrecondition(t *testing.T) {
 		stale(call)
 		expect(t, r.serve(t, call), http.StatusPreconditionFailed, "")
 	}
+
 	if len(repo.published) != 2 {
 		t.Fatalf("a stale precondition published: %+v", repo.published)
 	}
@@ -278,8 +307,10 @@ func TestSourceRoutesStalePrecondition(t *testing.T) {
 		resp := r.serve(t, req(http.MethodPost, item+"/rollback/"+target).header("If-Match", head))
 		expect(t, resp, http.StatusBadRequest, "")
 	}
+
 	expect(t, r.serve(t, req(http.MethodPost, item+"/rollback/9").header("If-Match", head)), http.StatusNotFound, "")
 	expect(t, r.serve(t, req(http.MethodPost, item+"/rollback/1").header("If-Match", head)), http.StatusNoContent, `"r3"`)
+
 	if len(repo.published) != 3 {
 		t.Fatalf("a malformed or missing target published: %+v", repo.published)
 	}
@@ -295,25 +326,33 @@ func TestSourceRoutesValidateSource(t *testing.T) {
 	r := newRoutes(t, fullSource(repo))
 	rejected := r.serve(t, req(http.MethodPost, applicationBase).header("If-None-Match", "*").send("invalid"))
 	expect(t, rejected, http.StatusUnprocessableEntity, "")
+
 	if !strings.Contains(rejected.Body.String(), "invalid source document: ") || strings.Contains(r.logs.String(), "request rejected") {
 		t.Fatalf("an invalid source must carry its validation text and not be logged as internal: %q / %q", rejected.Body.String(), r.logs.String())
 	}
+
 	expect(t, r.serve(t, req(http.MethodPost, applicationBase).header("If-None-Match", "*").send(string(other))), http.StatusForbidden, "")
 	expect(t, r.serve(t, req(http.MethodPost, applicationBase).header("If-None-Match", "*").send(string(fixture))), http.StatusCreated, `"r1"`)
+
 	for _, call := range []*request{
 		req(http.MethodPut, item).header("If-Match", `"r1"`).send("invalid"),
 		req(http.MethodPut, item).header("If-Match", `"r1"`).send("application: checkout\nschema: null\n"),
 	} {
 		expect(t, r.serve(t, call), http.StatusUnprocessableEntity, "")
 	}
+
 	expect(t, r.serve(t, req(http.MethodPut, item).header("If-Match", `"r1"`).send(string(other))), http.StatusForbidden, "")
+
 	if len(repo.published) != 1 {
 		t.Fatalf("rejected documents were published: %+v", repo.published)
 	}
+
 	for _, patch := range []string{"invalid", "schema: null", "global: {features: {unknown: null}}"} {
 		expect(t, r.serve(t, req(http.MethodPatch, item).header("If-Match", `"r1"`).send(patch)), http.StatusUnprocessableEntity, "")
 	}
+
 	expect(t, r.serve(t, req(http.MethodPatch, item).header("If-Match", `"r1"`).send("global: {features: {coupons: true}}")), http.StatusNoContent, `"r1"`)
+
 	if len(repo.published) != 1 {
 		t.Fatalf("a rejected or unchanged patch was published: %+v", repo.published)
 	}
@@ -324,6 +363,7 @@ func TestSourceRoutesValidateSource(t *testing.T) {
 func TestSourceRoutesPublishFailures(t *testing.T) {
 	t.Parallel()
 	fixture := checkout(t)
+
 	cause := errors.New("connection lost")
 	for _, test := range []struct {
 		name   string
@@ -355,16 +395,20 @@ func TestSourceRoutesPublishFailures(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+
 			repo := &fakeStore{publishErrs: []error{test.err}}
 			r := newRoutes(t, fullSource(repo))
 			resp := r.serve(t, req(http.MethodPost, applicationBase).header("If-None-Match", "*").send(string(fixture)))
 			expect(t, resp, test.status, "")
+
 			if !strings.Contains(resp.Body.String(), test.body) {
 				t.Fatalf("body = %q, want it to contain %q", resp.Body.String(), test.body)
 			}
+
 			if strings.Contains(resp.Body.String(), errStorage.Error()) || strings.Contains(resp.Body.String(), cause.Error()) {
 				t.Fatalf("body = %q leaks the internal cause", resp.Body.String())
 			}
+
 			logs := r.logs.String()
 			if strings.Contains(logs, "publication failed") != test.logged || strings.Contains(logs, errStorage.Error()) != test.logged {
 				t.Fatalf("logs = %q, want the internal cause logged exactly when it is not reported: %v", logs, test.logged)
@@ -376,6 +420,7 @@ func TestSourceRoutesPublishFailures(t *testing.T) {
 // A failed read is a missing source, a deleted scope, or an unavailable one.
 func TestSourceRoutesReadFailures(t *testing.T) {
 	t.Parallel()
+
 	for _, test := range []struct {
 		name   string
 		store  *fakeStore
@@ -406,12 +451,15 @@ func TestSourceRoutesReadFailures(t *testing.T) {
 			r := newRoutes(t, fullSource(test.store))
 			resp := r.serve(t, req(http.MethodGet, test.target))
 			expect(t, resp, test.status, "")
+
 			if !strings.Contains(resp.Body.String(), test.body) {
 				t.Fatalf("body = %q, want it to contain %q", resp.Body.String(), test.body)
 			}
+
 			if strings.Contains(resp.Body.String(), errStorage.Error()) {
 				t.Fatalf("body = %q leaks the internal cause", resp.Body.String())
 			}
+
 			reported := errors.Is(test.store.currentErr, errStorage) || errors.Is(test.store.listErr, errStorage)
 			if strings.Contains(r.logs.String(), errStorage.Error()) != reported {
 				t.Fatalf("logs = %q, want the internal cause logged exactly when it is not reported", r.logs.String())
@@ -430,59 +478,75 @@ func TestSourceRoutesLifecycle(t *testing.T) {
 	r := newRoutes(t, fullSource(repo))
 	created := r.serve(t, req(http.MethodPost, applicationBase).header("If-None-Match", "*").send(string(fixture)))
 	expect(t, created, http.StatusCreated, `"r1"`)
+
 	if created.Header().Get("Location") != item {
 		t.Fatalf("Location = %q, want %q", created.Header().Get("Location"), item)
 	}
+
 	current := r.serve(t, req(http.MethodGet, item))
 	expect(t, current, http.StatusOK, `"r1"`)
+
 	if current.Header().Get("Content-Type") != "application/yaml" || !bytes.Equal(current.Body.Bytes(), fixture) {
 		t.Fatalf("GET returned %q %q", current.Header().Get("Content-Type"), current.Body.String())
 	}
+
 	head := r.serve(t, req(http.MethodHead, item))
 	expect(t, head, http.StatusOK, `"r1"`)
+
 	if head.Body.Len() != 0 || head.Header().Get("Content-Type") != "application/yaml" {
 		t.Fatalf("HEAD returned %d body bytes, content type %q", head.Body.Len(), head.Header().Get("Content-Type"))
 	}
+
 	expect(t, r.serve(t, req(http.MethodPost, applicationBase).header("If-None-Match", "*").send(string(fixture))), http.StatusPreconditionFailed, "")
 	updated := bytes.Replace(fixture, []byte("retries: 3"), []byte("retries: 5"), 1)
 	expect(t, r.serve(t, req(http.MethodPut, item).header("If-Match", `"r1"`).send(string(updated))), http.StatusNoContent, `"r2"`)
 	history := r.serve(t, req(http.MethodGet, item+"/versions"))
 	expect(t, history, http.StatusOK, "")
+
 	var list struct {
 		Versions []store.RevisionMetadata `json:"versions"`
 	}
 	if err := json.Unmarshal(history.Body.Bytes(), &list); err != nil || len(list.Versions) != 2 {
 		t.Fatalf("history = %q, err %v", history.Body.String(), err)
 	}
+
 	if list.Versions[0].Number != 2 || list.Versions[1].Number != 1 || list.Versions[0].Actor != "operator" ||
 		list.Versions[1].Operation != "create" || list.Versions[0].CreatedAt.IsZero() {
 		t.Fatalf("unexpected history %+v", list.Versions)
 	}
+
 	first := r.serve(t, req(http.MethodGet, item+"/versions/1"))
 	expect(t, first, http.StatusOK, `"r1"`)
+
 	if !bytes.Equal(first.Body.Bytes(), fixture) {
 		t.Fatalf("retained revision = %q", first.Body.String())
 	}
+
 	expect(t, r.serve(t, req(http.MethodGet, item+"/versions/9")), http.StatusNotFound, "")
 	expect(t, r.serve(t, req(http.MethodPost, item+"/rollback/1").header("If-Match", `"r2"`)), http.StatusNoContent, `"r3"`)
 	rolled := r.serve(t, req(http.MethodGet, item))
 	expect(t, rolled, http.StatusOK, `"r3"`)
+
 	if !bytes.Equal(rolled.Body.Bytes(), fixture) || repo.revisions[2].Operation != "rollback" || repo.revisions[2].RollbackFrom != 1 {
 		t.Fatalf("rollback published %q as %+v", rolled.Body.String(), repo.revisions[2])
 	}
+
 	expect(t, r.serve(t, req(http.MethodDelete, item).header("If-Match", `"r3"`)), http.StatusNoContent, `"r4"`)
 	expect(t, r.serve(t, req(http.MethodGet, item)), http.StatusNotFound, "")
 	tombstone := r.serve(t, req(http.MethodGet, item+"/versions/4"))
 	expect(t, tombstone, http.StatusOK, `"r4"`)
+
 	var metadata store.RevisionMetadata
 	if err := json.Unmarshal(tombstone.Body.Bytes(), &metadata); err != nil || !metadata.Deleted || metadata.Number != 4 ||
 		tombstone.Header().Get("Content-Type") != "application/json" {
 		t.Fatalf("tombstone = %q, %v", tombstone.Body.String(), err)
 	}
+
 	expect(t, r.serve(t, req(http.MethodDelete, item).header("If-Match", `"r4"`)), http.StatusPreconditionFailed, "")
 	expect(t, r.serve(t, req(http.MethodPost, item+"/rollback/4").header("If-Match", `"r1"`)), http.StatusPreconditionFailed, "")
 	recreated := r.serve(t, req(http.MethodPost, applicationBase).header("If-None-Match", "*").send(string(fixture)))
 	expect(t, recreated, http.StatusCreated, `"r5"`)
+
 	for i, revision := range repo.revisions {
 		if revision.Application != "checkout" || revision.Actor != "operator" || revision.Number != int64(i+1) {
 			t.Fatalf("revision %d = %+v", i+1, revision)
@@ -509,6 +573,7 @@ func (d *deadlineRecorder) SetWriteDeadline(deadline time.Time) error {
 // aboutWriteDeadline fails unless offset is writeDeadline within a second.
 func aboutWriteDeadline(t *testing.T, what string, offset time.Duration) {
 	t.Helper()
+
 	if offset-writeDeadline > time.Second || offset-writeDeadline < -time.Second {
 		t.Fatalf("%s is %s from the start of the request, want about %s", what, offset, writeDeadline)
 	}
@@ -525,34 +590,44 @@ func TestSourceRoutesWriteDeadline(t *testing.T) {
 	serve := func(call *request) {
 		w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
 		started := time.Now()
+
 		r.serveTo(t, call, w)
+
 		if w.Code >= 400 {
 			t.Fatalf("%s %s = %d: %q", call.method, call.target, w.Code, w.Body.String())
 		}
+
 		aboutWriteDeadline(t, "the read deadline", w.read.Sub(started))
 		aboutWriteDeadline(t, "the write deadline", w.written.Sub(started))
+
 		n := len(repo.deadlines)
 		if n == 0 {
 			t.Fatalf("%s %s published under a context without a deadline", call.method, call.target)
 		}
+
 		aboutWriteDeadline(t, "the publication's deadline", repo.deadlines[n-1].Sub(started))
 	}
 	serve(req(http.MethodPost, applicationBase).header("If-None-Match", "*").send(string(fixture)))
+
 	for _, call := range []*request{
 		req(http.MethodGet, item), req(http.MethodHead, item), req(http.MethodGet, item+"/versions"), req(http.MethodGet, item+"/local"),
 	} {
 		w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
 		r.serveTo(t, call, w)
+
 		if w.Code != http.StatusOK {
 			t.Fatalf("%s %s = %d", call.method, call.target, w.Code)
 		}
+
 		if !w.read.IsZero() || !w.written.IsZero() {
 			t.Fatalf("%s %s extended the deadlines of a read", call.method, call.target)
 		}
 	}
+
 	if len(repo.deadlines) != 1 {
 		t.Fatalf("a read published: %v", repo.deadlines)
 	}
+
 	for _, call := range []*request{
 		req(http.MethodPut, item).header("If-Match", `"r1"`).send(string(fixture)),
 		req(http.MethodPatch, item).header("If-Match", `"r2"`).send("zones: null"),

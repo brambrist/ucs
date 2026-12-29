@@ -27,19 +27,23 @@ func (t *transaction) scan(visit func(store.Revision) error) error {
 	if err != nil {
 		return err
 	}
+
 	batch, err := t.loadHeads(heads)
 	if err != nil {
 		return err
 	}
+
 	for _, head := range heads {
 		v, err := batch.current(head)
 		if err != nil {
 			return err
 		}
+
 		if err := visit(v); err != nil {
 			return err
 		}
 	}
+
 	return nil
 }
 
@@ -49,10 +53,12 @@ func (t *transaction) liveHeads() ([]storedHead, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list live heads: %w", err)
 	}
+
 	var heads []storedHead
 	if err := cursor.All(t.ctx, &heads); err != nil {
 		return nil, fmt.Errorf("read live heads: %w", err)
 	}
+
 	return heads, nil
 }
 
@@ -78,41 +84,51 @@ func (t *transaction) loadHeads(heads []storedHead) (*headBatch, error) {
 	if len(heads) == 0 {
 		return batch, nil
 	}
+
 	keys, applications := make(bson.A, 0, len(heads)), make(bson.A, 0, len(heads))
 	for _, head := range heads {
 		keys = append(keys, bson.D{{Key: "application", Value: head.Application}, {Key: "number", Value: head.Number}})
 		applications = append(applications, head.Application)
 	}
+
 	cursor, err := t.revisions.Find(t.ctx, bson.M{"$or": keys, "is_deleted": bson.M{"$ne": true}})
 	if err != nil {
 		return nil, fmt.Errorf("read current revisions: %w", err)
 	}
+
 	var revisions []storedRevision
 	if err := cursor.All(t.ctx, &revisions); err != nil {
 		return nil, fmt.Errorf("read current revisions: %w", err)
 	}
+
 	for _, record := range revisions {
 		batch.revisions[revisionKey{record.Application, record.Number}] = record
 	}
+
 	cursor, err = t.fragments.Find(t.ctx, bson.M{"application_id": bson.M{"$in": applications}, "is_deleted": false})
 	if err != nil {
 		return nil, fmt.Errorf("read current configuration fragments: %w", err)
 	}
+
 	var fragments []configFragment
 	if err := cursor.All(t.ctx, &fragments); err != nil {
 		return nil, fmt.Errorf("read current configuration fragments: %w", err)
 	}
+
 	byApplication := make(map[string][]configFragment, len(heads))
 	for _, fragment := range fragments {
 		byApplication[fragment.Application] = append(byApplication[fragment.Application], fragment)
 	}
+
 	for application, list := range byApplication {
 		index := make(map[fragmentKey]configFragment, len(list))
 		for _, fragment := range list {
 			index[fragment.key()] = fragment.native()
 		}
+
 		batch.fragments[application] = index
 	}
+
 	return batch, nil
 }
 
@@ -123,5 +139,6 @@ func (b *headBatch) current(head storedHead) (store.Revision, error) {
 	if !ok {
 		return store.Revision{}, fmt.Errorf("revision %s/%d: %w", head.Application, head.Number, store.ErrMissing)
 	}
+
 	return reconstruct(record, b.fragments[head.Application])
 }

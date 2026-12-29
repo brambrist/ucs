@@ -26,7 +26,9 @@ func failingWarm(err error) func(context.Context, *mongo.Database, embedded.Opti
 // it is disconnected on the way out.
 func TestStartServerReportsStartupFailures(t *testing.T) {
 	t.Parallel()
+
 	errDDL, errWarm := errors.New("ddl rejected"), errors.New("warmup rejected")
+
 	operated := map[string]string{
 		"UCS_MONGO_URI": "mongodb://localhost/?replicaSet=ucs-test", "UCS_READ_ALL_TOKEN": "all-selectors", "UCS_ADMIN_TOKEN": "operator",
 	}
@@ -56,22 +58,27 @@ func TestStartServerReportsStartupFailures(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+
 			env := test.env
 			if env == nil {
 				env = serverEnv()
 			}
+
 			spy := &connectionSpy{err: test.connectErr}
 			if test.backend != nil {
 				spy.backend = test.backend
 			}
+
 			err := startServer(t.Context(), test.args, fixedEnv(env), io.Discard, io.Discard,
 				discardLogger(), serverDeps{connect: spy.connect, warm: failingWarm(test.warmErr)})
 			if !strings.Contains(err.Error(), test.wantText) || !errors.Is(err, test.wantIs) {
 				t.Fatalf("startServer() = %v, want an error containing %q and wrapping %v", err, test.wantText, test.wantIs)
 			}
+
 			if test.backend == nil {
 				return
 			}
+
 			if test.backend.disconnects != test.disconnects {
 				t.Fatalf("client disconnected %d time(s), want %d", test.backend.disconnects, test.disconnects)
 			}
@@ -82,8 +89,11 @@ func TestStartServerReportsStartupFailures(t *testing.T) {
 // A failed disconnect is logged rather than lost.
 func TestStartServerLogsDisconnectFailure(t *testing.T) {
 	t.Parallel()
+
 	var logs logLines = make(chan string, 16)
+
 	backend := &fakeBackend{disconnectErr: errors.New("still connected")}
+
 	err := startServer(t.Context(), nil, fixedEnv(serverEnv()), io.Discard, io.Discard,
 		slog.New(slog.NewJSONHandler(logs, nil)), serverDeps{
 			connect: func(_, _ string) (storageBackend, error) { return backend, nil },
@@ -92,6 +102,7 @@ func TestStartServerLogsDisconnectFailure(t *testing.T) {
 	if !errors.Is(err, errRefused) {
 		t.Fatalf("startServer() = %v, want the warm failure", err)
 	}
+
 	select {
 	case line := <-logs:
 		if !strings.Contains(line, `"msg":"disconnect MongoDB client"`) || !strings.Contains(line, "still connected") {
@@ -108,9 +119,11 @@ func with(base map[string]string, overlay map[string]string) map[string]string {
 	for key, value := range base {
 		extended[key] = value
 	}
+
 	for key, value := range overlay {
 		extended[key] = value
 	}
+
 	return extended
 }
 
@@ -124,10 +137,12 @@ const (
 // probe sends the "METHOD /target" request to handler and returns the status.
 func probe(t *testing.T, handler http.Handler, request string) int {
 	t.Helper()
+
 	method, target, _ := strings.Cut(request, " ")
 	req := httptest.NewRequestWithContext(t.Context(), method, target, nil)
 	resp := httptest.NewRecorder()
 	handler.ServeHTTP(resp, req)
+
 	return resp.Code
 }
 
@@ -136,10 +151,12 @@ func probe(t *testing.T, handler http.Handler, request string) int {
 // credential, and only a server that writes sets its storage up.
 func TestServerHandlerFollowsCredentials(t *testing.T) {
 	t.Parallel()
+
 	const (
 		absent       = http.StatusNotFound
 		unauthorized = http.StatusUnauthorized
 	)
+
 	administered := []string{"--admin-application", "checkout", "--admin-actor", "ops"}
 	for _, test := range []struct {
 		name   string
@@ -172,20 +189,25 @@ func TestServerHandlerFollowsCredentials(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+
 			config, err := parseServerConfig(append([]string{"--listen", "127.0.0.1:0"}, test.args...), fixedEnv(test.env), io.Discard, io.Discard)
 			if err != nil {
 				t.Fatal(err)
 			}
+
 			if config.writes() != test.writes {
 				t.Fatalf("writes() = %v, want %v", config.writes(), test.writes)
 			}
+
 			handler, err := config.handler(&fakeBackend{}, serving(served, nil))
 			if err != nil {
 				t.Fatal(err)
 			}
+
 			if got := probe(t, handler, readProbe); got != unauthorized {
 				t.Fatalf("%s = %d, want %d", readProbe, got, unauthorized)
 			}
+
 			for request, want := range test.want {
 				if got := probe(t, handler, request); got != want {
 					t.Errorf("%s = %d, want %d", request, got, want)
@@ -209,6 +231,7 @@ func TestStartServerServesUntilContextEnds(t *testing.T) {
 	}}
 	lines := make(logLines, 32)
 	ctx, cancel := context.WithCancel(t.Context())
+
 	done := make(chan error, 1)
 	go func() {
 		done <- startServer(ctx, []string{"--listen", "127.0.0.1:0"}, fixedEnv(env), io.Discard, io.Discard,
@@ -217,33 +240,42 @@ func TestStartServerServesUntilContextEnds(t *testing.T) {
 					if uri != env["UCS_MONGO_URI"] || database != "ucs" {
 						t.Errorf("connected to %s database %q", uri, database)
 					}
+
 					return backend, nil
 				},
 				warm: func(_ context.Context, _ *mongo.Database, opts embedded.Options) (serverReader, error) {
 					if policy := opts.Policy; policy != ucs.DefaultReadPolicy() {
 						t.Errorf("read cache policy = %+v, want the defaults", policy)
 					}
+
 					return reader, nil
 				},
 			})
 	}()
+
 	base := "http://" + awaitListener(t, lines)
+
 	status, _, body, err := fetch(ctx, base+"/v1/config/checkout", nil)
 	if err != nil || status != http.StatusUnauthorized {
 		t.Fatalf("read without the credential = %d, %q, %v", status, body, err)
 	}
+
 	status, header, body, err := fetch(ctx, base+"/v1/config/checkout", map[string]string{"Authorization": "Bearer all-selectors"})
 	if err != nil || status != http.StatusOK || body != "application: checkout\n" || header.Get("X-UCS-Revision") != "1" {
 		t.Fatalf("read = %d, %q, revision %q, %v", status, body, header.Get("X-UCS-Revision"), err)
 	}
+
 	if status, _, _, err = fetch(ctx, base+"/readyz", nil); err != nil || status != http.StatusNoContent {
 		t.Fatalf("readyz = %d, %v", status, err)
 	}
+
 	status, header, body, err = fetch(ctx, base+"/admin/v1/backup", map[string]string{"Authorization": "Bearer archivist"})
 	if err != nil || status != http.StatusOK || header.Get("Content-Type") != "application/x-tar" || len(body) < 1024 {
 		t.Fatalf("backup = %d, %q, %d bytes, %v", status, header.Get("Content-Type"), len(body), err)
 	}
+
 	cancel()
+
 	select {
 	case err := <-done:
 		if err != nil {
@@ -252,6 +284,7 @@ func TestStartServerServesUntilContextEnds(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("startServer did not return within 5 s of the context ending")
 	}
+
 	if reader.closes != 1 || backend.disconnects != 1 {
 		t.Fatalf("read cache closed %d time(s), client disconnected %d time(s); want once each", reader.closes, backend.disconnects)
 	}

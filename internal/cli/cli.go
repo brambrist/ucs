@@ -73,15 +73,20 @@ func Run(ctx context.Context, args []string, getenv func(string) string, std Str
 		_, err := io.WriteString(std.Stdout, usage)
 		return err
 	}
+
 	if len(args) == 1 && args[0] == "--version" {
 		_, err := fmt.Fprintf(std.Stdout, "%s\n", buildinfo.Describe("ucsctl"))
 		return err
 	}
+
 	if len(args) == 0 {
 		return errors.New("expected a command; see ucsctl --help")
 	}
+
 	command := &command{name: args[0], getenv: getenv, streams: std}
+
 	var err error
+
 	switch command.name {
 	case "upload":
 		err = command.upload(ctx, args[1:])
@@ -92,9 +97,11 @@ func Run(ctx context.Context, args []string, getenv func(string) string, std Str
 	default:
 		return fmt.Errorf("unknown command %q; see ucsctl --help", command.name)
 	}
+
 	if errors.Is(err, errHelp) {
 		return nil
 	}
+
 	return err
 }
 
@@ -116,19 +123,23 @@ func (c *command) flags() *flag.FlagSet {
 func (c *command) parse(flags *flag.FlagSet, args []string) error {
 	var output bytes.Buffer
 	flags.SetOutput(&output)
+
 	err := flags.Parse(args)
 	switch {
 	case errors.Is(err, flag.ErrHelp):
 		if _, err = io.WriteString(c.streams.Stdout, usage+"\n"+output.String()); err != nil {
 			return fmt.Errorf("print usage: %w", err)
 		}
+
 		return errHelp
 	case err != nil:
 		if _, writeErr := output.WriteTo(c.streams.Stderr); writeErr != nil {
 			return errors.Join(err, writeErr)
 		}
+
 		return fmt.Errorf("%s: %w", c.name, err)
 	}
+
 	return nil
 }
 
@@ -138,16 +149,20 @@ func (c *command) parseOperand(flags *flag.FlagSet, args []string) (string, erro
 	if err := c.parse(flags, args); err != nil {
 		return "", err
 	}
+
 	rest := flags.Args()
 	if len(rest) == 0 {
 		return "", errors.New("expected one argument; see ucsctl --help")
 	}
+
 	if err := c.parse(flags, rest[1:]); err != nil {
 		return "", err
 	}
+
 	if flags.NArg() != 0 {
 		return "", errors.New("expected one argument; see ucsctl --help")
 	}
+
 	return rest[0], nil
 }
 
@@ -159,9 +174,11 @@ func (c *command) report(format string, args ...any) {
 
 func flagProvided(flags *flag.FlagSet, name string) bool {
 	provided := false
+
 	flags.Visit(func(f *flag.Flag) {
 		provided = provided || f.Name == name
 	})
+
 	return provided
 }
 
@@ -173,16 +190,20 @@ func (c *command) upload(ctx context.Context, args []string) error {
 	flags := c.flags()
 	create := flags.Bool("create", false, "create a missing application")
 	match := flags.String("if-match", "", "expected source revision ETag")
+
 	path, err := c.parseOperand(flags, args)
 	if err != nil {
 		return err
 	}
+
 	if *create == flagProvided(flags, "if-match") {
 		return errors.New("supply exactly one of --create or --if-match")
 	}
+
 	if !*create && !validETag(*match) {
 		return errors.New("--if-match requires a quoted revision ETag")
 	}
+
 	body, err := readUpload(path, c.streams.Stdin)
 	if err != nil {
 		return err
@@ -192,33 +213,42 @@ func (c *command) upload(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("upload requires valid UCS source YAML: %w", err)
 	}
+
 	client, err := newAdminClient(c.getenv, "UCS_ADMIN_TOKEN", requestTimeout)
 	if err != nil {
 		return err
 	}
+
 	publish := adminRequest{
 		method: http.MethodPost, target: client.base.JoinPath("admin", "v1", "applications"),
 		preconditionHeader: "If-None-Match", precondition: "*", contentType: "application/yaml", body: body,
 	}
 	status := http.StatusCreated
+
 	if !*create {
 		publish.method, publish.preconditionHeader, publish.precondition = http.MethodPut, "If-Match", *match
 		publish.target = publish.target.JoinPath(url.PathEscape(src.Application()))
 		status = http.StatusNoContent
 	}
+
 	resp, err := client.do(ctx, publish)
 	if err != nil {
 		return err
 	}
+
 	defer func() { _ = resp.Body.Close() }()
+
 	if resp.StatusCode != status {
 		return client.responseError(resp)
 	}
+
 	etag, err := responseETag(resp)
 	if err != nil {
 		return err
 	}
+
 	c.report("uploaded %s at %s", src.Application(), etag)
+
 	return nil
 }
 
@@ -226,43 +256,56 @@ func (c *command) download(ctx context.Context, args []string) error {
 	flags := c.flags()
 	revision := flags.Int64("revision", 0, "retained revision number")
 	output := flags.String("out", "-", "destination file, or - for stdout")
+
 	application, err := c.parseOperand(flags, args)
 	if err != nil {
 		return err
 	}
+
 	if !validApplication(application) || *output == "" {
 		return errors.New("download requires a valid application and output")
 	}
+
 	if *revision < 0 || (*revision == 0 && flagProvided(flags, "revision")) {
 		return errors.New("--revision must be positive")
 	}
+
 	client, err := newAdminClient(c.getenv, "UCS_ADMIN_TOKEN", requestTimeout)
 	if err != nil {
 		return err
 	}
+
 	target := client.base.JoinPath("admin", "v1", "applications", url.PathEscape(application))
 	if *revision > 0 {
 		target = target.JoinPath("versions", url.PathEscape(strconv.FormatInt(*revision, 10)))
 	}
+
 	resp, err := client.do(ctx, adminRequest{method: http.MethodGet, target: target})
 	if err != nil {
 		return err
 	}
+
 	defer func() { _ = resp.Body.Close() }()
+
 	if resp.StatusCode != http.StatusOK {
 		return client.responseError(resp)
 	}
+
 	body, etag, err := downloadedSource(resp, application, *revision)
 	if err != nil {
 		return err
 	}
+
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+
 	if err := writeDownload(*output, c.streams.Stdout, body); err != nil {
 		return fmt.Errorf("write download: %w", err)
 	}
+
 	c.report("downloaded %s at %s", application, etag)
+
 	return nil
 }
 
@@ -275,23 +318,29 @@ func downloadedSource(resp *http.Response, application string, revision int64) (
 		if contentType == "application/json" && revision > 0 {
 			return nil, "", errors.New("retained revision is a tombstone with no source YAML")
 		}
+
 		return nil, "", errors.New("server did not return source YAML")
 	}
+
 	etag, err := responseETag(resp)
 	if err != nil {
 		return nil, "", err
 	}
+
 	if revision > 0 && etag != `"r`+strconv.FormatInt(revision, 10)+`"` {
 		return nil, "", errors.New("server returned a different revision")
 	}
+
 	body, err := readSource(resp.Body)
 	if err != nil {
 		return nil, "", err
 	}
+
 	src, err := source.Parse(body, 0)
 	if err != nil || src.Application() != application {
 		return nil, "", errors.New("server returned invalid source for the application")
 	}
+
 	return body, etag, nil
 }
 
@@ -320,10 +369,12 @@ func newAdminClient(getenv func(string) string, tokenEnv string, timeout time.Du
 		(base.Scheme != "https" && (base.Scheme != "http" || !net.ParseIP(base.Hostname()).IsLoopback())) {
 		return nil, errors.New("UCS_ADMIN_URL must be an HTTPS or numeric loopback HTTP URL")
 	}
+
 	token := getenv(tokenEnv)
 	if token == "" || strings.ContainsAny(token, " \t\r\n") {
 		return nil, fmt.Errorf("set %s to the operator bearer credential", tokenEnv)
 	}
+
 	return &adminClient{base: base, token: token, http: &http.Client{
 		Timeout: timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -342,20 +393,26 @@ func (c *adminClient) do(ctx context.Context, r adminRequest) (*http.Response, e
 	if err != nil {
 		return nil, fmt.Errorf("construct administration request: %w", err)
 	}
+
 	req.Header.Set("Authorization", "Bearer "+c.token)
+
 	if r.preconditionHeader != "" {
 		req.Header.Set(r.preconditionHeader, r.precondition)
 	}
+
 	if r.body != nil {
 		req.Header.Set("Content-Type", r.contentType)
 	}
+
 	resp, err := c.http.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+
 		return nil, fmt.Errorf("administration request failed: %w", err)
 	}
+
 	return resp, nil
 }
 
@@ -381,13 +438,16 @@ func (c *adminClient) responseError(resp *http.Response) error {
 func (c *adminClient) detail(body io.Reader) string {
 	data, _ := io.ReadAll(io.LimitReader(body, maxErrorDetailBytes+1))
 	text := strings.ReplaceAll(string(data), c.token, "[redacted]")
+
 	text = strings.Join(strings.Fields(text), " ")
 	if cut := maxErrorDetailBytes; len(text) > cut {
 		for !utf8.RuneStart(text[cut]) {
 			cut--
 		}
+
 		text = text[:cut]
 	}
+
 	return text
 }
 
@@ -396,6 +456,7 @@ func responseETag(resp *http.Response) (string, error) {
 	if len(tags) != 1 || !validETag(tags[0]) {
 		return "", errors.New("server returned an invalid source ETag")
 	}
+
 	return tags[0], nil
 }
 
@@ -403,7 +464,9 @@ func validETag(tag string) bool {
 	if len(tag) < len(`"r1"`) {
 		return false
 	}
+
 	revision, err := strconv.ParseInt(tag[2:len(tag)-1], 10, 64)
+
 	return err == nil && revision > 0 && tag == `"r`+strconv.FormatInt(revision, 10)+`"`
 }
 
@@ -412,11 +475,14 @@ func readUpload(path string, stdin io.Reader) ([]byte, error) {
 	if path == "-" {
 		return readSource(stdin)
 	}
+
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("open upload: %w", err)
 	}
+
 	defer func() { _ = file.Close() }()
+
 	return readSource(file)
 }
 
@@ -425,9 +491,11 @@ func readSource(reader io.Reader) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read source YAML: %w", err)
 	}
+
 	if len(body) > source.MaxSourceBytes {
 		return nil, errors.New("source exceeds 16 MiB")
 	}
+
 	return body, nil
 }
 
@@ -441,8 +509,10 @@ func writeDownload(path string, stdout io.Writer, data []byte) error {
 		if err == nil && n != len(data) {
 			return io.ErrShortWrite
 		}
+
 		return err
 	}
+
 	file, err := os.CreateTemp(filepath.Dir(path), ".ucs-download-*")
 	if err != nil {
 		return fmt.Errorf("create temporary file: %w", err)
@@ -450,15 +520,19 @@ func writeDownload(path string, stdout io.Writer, data []byte) error {
 	// Leak guard for the error paths: the success path renames the file away
 	// after a checked Close, so the removal then finds nothing to remove.
 	defer func() { _ = os.Remove(file.Name()) }()
+
 	_, writeErr := file.Write(data)
 	if writeErr == nil {
 		writeErr = file.Sync()
 	}
+
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return fmt.Errorf("write %s: %w", file.Name(), err)
 	}
+
 	if err := os.Rename(file.Name(), path); err != nil {
 		return fmt.Errorf("replace %s: %w", path, err)
 	}
+
 	return nil
 }

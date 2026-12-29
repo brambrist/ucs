@@ -55,6 +55,7 @@ func NewLive(reader ucs.Reader, maxEntries, maxBytes int) (*Live, error) {
 	if maxEntries < 1 || maxBytes < 1 {
 		return nil, fmt.Errorf("cache limits must be positive, got %d entries and %d bytes", maxEntries, maxBytes)
 	}
+
 	return &Live{
 		reader: reader, maxEntries: maxEntries, maxBytes: maxBytes,
 		entries: make(map[ucs.Selector]*list.Element), pending: make(map[ucs.Selector]*flight),
@@ -72,10 +73,13 @@ func (c *Live) put(key ucs.Selector, v ucs.Snapshot, expires time.Time) {
 	if len(v.YAML) > c.maxBytes {
 		return
 	}
+
 	if old := c.entries[key]; old != nil {
 		c.remove(old)
 	}
+
 	c.entries[key] = c.order.PushFront(entry{key, v, expires})
+
 	c.used += len(v.YAML)
 	for c.order.Len() > c.maxEntries || c.used > c.maxBytes {
 		c.remove(c.order.Back())
@@ -88,7 +92,9 @@ func (c *Live) put(key ucs.Selector, v ucs.Snapshot, expires time.Time) {
 func (c *Live) Publish(set *WarmSet, at time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
 	c.invalidate("")
+
 	for key, value := range set.entries {
 		c.put(key, value, at.Add(EntryTTL+stagger(key)))
 	}
@@ -102,6 +108,7 @@ func stagger(key ucs.Selector) time.Duration {
 		_, _ = hash.Write([]byte(part))
 		_, _ = hash.Write([]byte{0})
 	}
+
 	return time.Duration(hash.Sum64() % uint64(EntryTTL))
 }
 
@@ -112,6 +119,7 @@ func stagger(key ucs.Selector) time.Duration {
 func (c *Live) Invalidate(app string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
 	c.invalidate(app)
 }
 
@@ -121,9 +129,11 @@ func (c *Live) invalidate(app string) {
 			c.remove(e)
 		}
 	}
+
 	for k, f := range c.pending {
 		if app == "" || app == k.Application {
 			f.stale = true
+
 			delete(c.pending, k)
 		}
 	}
@@ -149,33 +159,42 @@ func (c *Live) ResolveWith(ctx context.Context, key ucs.Selector, loader ucs.Rea
 	if err := key.Validate(); err != nil {
 		return ucs.Snapshot{}, err
 	}
+
 	for {
 		if err := ctx.Err(); err != nil {
 			return ucs.Snapshot{}, err
 		}
+
 		c.mu.Lock()
 		if v, fresh := c.fresh(key); fresh {
 			c.mu.Unlock()
 			return v, nil
 		}
+
 		if f := c.pending[key]; f != nil {
 			c.mu.Unlock()
+
 			select {
 			case <-ctx.Done():
 				return ucs.Snapshot{}, ctx.Err()
 			case <-f.done:
 			}
+
 			if f.stale || errors.Is(f.err, context.Canceled) || errors.Is(f.err, context.DeadlineExceeded) {
 				continue
 			}
+
 			return clone(f.value), f.err
 		}
+
 		f := &flight{done: make(chan struct{})}
 		c.pending[key] = f
 		at := time.Now()
 		c.mu.Unlock()
+
 		f.value, f.err = loader.Resolve(ctx, key)
 		c.settle(key, f, at)
+
 		if !f.stale {
 			return clone(f.value), f.err
 		}
@@ -190,12 +209,15 @@ func (c *Live) fresh(key ucs.Selector) (ucs.Snapshot, bool) {
 	if e == nil {
 		return ucs.Snapshot{}, false
 	}
+
 	x := e.Value.(entry)
 	if !time.Now().Before(x.expires) {
 		c.remove(e)
 		return ucs.Snapshot{}, false
 	}
+
 	c.order.MoveToFront(e)
+
 	return clone(x.value), true
 }
 
@@ -205,11 +227,14 @@ func (c *Live) fresh(key ucs.Selector) (ucs.Snapshot, bool) {
 func (c *Live) settle(key ucs.Selector, f *flight, at time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
 	if !f.stale {
 		delete(c.pending, key)
+
 		if f.err == nil {
 			c.put(key, f.value, at.Add(EntryTTL))
 		}
 	}
+
 	close(f.done)
 }

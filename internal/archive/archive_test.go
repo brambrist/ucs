@@ -23,10 +23,12 @@ var published = time.Unix(1, 0).UTC()
 
 func fixture(t *testing.T) []byte {
 	t.Helper()
+
 	data, err := os.ReadFile("../../testdata/checkout.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	return data
 }
 
@@ -35,10 +37,12 @@ func fixture(t *testing.T) []byte {
 func example(t *testing.T) store.ArchiveSnapshot {
 	t.Helper()
 	live := fixture(t)
+
 	retired := bytes.Replace(live, []byte("application: checkout"), []byte("application: retired"), 1)
 	if bytes.Equal(live, retired) {
 		t.Fatal("fixture must declare application checkout")
 	}
+
 	return store.ArchiveSnapshot{
 		Heads: []store.ArchiveHead{{Application: "checkout", Number: 3}, {Application: "retired", Number: 2, Deleted: true}},
 		Revisions: []store.Revision{
@@ -54,17 +58,21 @@ func example(t *testing.T) store.ArchiveSnapshot {
 func TestRoundTrip(t *testing.T) {
 	t.Parallel()
 	snapshot := example(t)
+
 	data, err := Encode(snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	decoded, err := Decode(bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if diff := cmp.Diff(snapshot, decoded); diff != "" {
 		t.Fatalf("decoded snapshot differs from the encoded one (-want +got):\n%s", diff)
 	}
+
 	if again, err := Encode(decoded); err != nil || !bytes.Equal(data, again) {
 		t.Fatalf("re-encoding a decoded archive differs: %v", err)
 	}
@@ -74,6 +82,7 @@ func TestRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+
 		decoded, err := Decode(bytes.NewReader(data))
 		if err != nil || len(decoded.Heads) != 0 || len(decoded.Revisions) != 0 {
 			t.Fatalf("empty namespace: %+v, %v", decoded, err)
@@ -91,6 +100,7 @@ func TestRoundTrip(t *testing.T) {
 		// encoded, and the error names the revision.
 		oversize := snapshot
 		oversize.Revisions = slices.Clone(snapshot.Revisions)
+
 		oversize.Revisions[0].YAML = make([]byte, source.MaxSourceBytes+1)
 		if _, err := Encode(oversize); !errors.Is(err, ErrSourceTooLarge) || !strings.Contains(err.Error(), "revision checkout/1") {
 			t.Fatalf("Encode accepted a source that could not be restored: %v", err)
@@ -101,9 +111,11 @@ func TestRoundTrip(t *testing.T) {
 		if _, err := encode(snapshot, int64(len(data)-1)); !errors.Is(err, store.ErrArchiveTooLarge) {
 			t.Fatalf("archive above the cap: %v", err)
 		}
+
 		if got, err := encode(snapshot, int64(len(data))); err != nil || !bytes.Equal(got, data) {
 			t.Fatalf("archive at the cap: %v", err)
 		}
+
 		if _, err := Decode(bytes.NewReader(make([]byte, store.MaxArchiveBytes+1))); !errors.Is(err, store.ErrArchiveTooLarge) {
 			t.Fatalf("archive above the cap: %v", err)
 		}
@@ -112,6 +124,7 @@ func TestRoundTrip(t *testing.T) {
 
 func TestValidate(t *testing.T) {
 	t.Parallel()
+
 	for _, test := range []struct {
 		name   string
 		mutate func(*store.ArchiveSnapshot)
@@ -147,6 +160,7 @@ func TestValidate(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			snapshot := example(t)
 			test.mutate(&snapshot)
+
 			err := validate(snapshot, source.MaxSourceBytes)
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("validate() = %v, want an error containing %q", err, test.want)
@@ -166,26 +180,34 @@ type tarEntry struct {
 
 func tarBytes(t *testing.T, entries []tarEntry) []byte {
 	t.Helper()
+
 	var out bytes.Buffer
+
 	writer := tar.NewWriter(&out)
+
 	for _, e := range entries {
 		header := &tar.Header{Name: e.name, Linkname: e.link, Mode: 0o600, Size: int64(len(e.data)), Typeflag: e.typeflag, Format: e.format}
 		if header.Typeflag == 0 {
 			header.Typeflag = tar.TypeReg
 		}
+
 		if header.Format == tar.FormatUnknown {
 			header.Format = tar.FormatUSTAR
 		}
+
 		if err := writer.WriteHeader(header); err != nil {
 			t.Fatal(err)
 		}
+
 		if _, err := writer.Write(e.data); err != nil {
 			t.Fatal(err)
 		}
 	}
+
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
+
 	return out.Bytes()
 }
 
@@ -193,16 +215,20 @@ func tarBytes(t *testing.T, entries []tarEntry) []byte {
 // manifest: the manifest, its checksum and one file per live revision.
 func withManifest(t *testing.T, snapshot store.ArchiveSnapshot, m manifest) []tarEntry {
 	t.Helper()
+
 	body, err := json.Marshal(m)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	entries := []tarEntry{{name: manifestFile, data: body}, {name: checksumFile, data: []byte(checksum(body))}}
+
 	for i, e := range m.Revisions {
 		if !e.Deleted {
 			entries = append(entries, tarEntry{name: e.File, data: snapshot.Revisions[i].YAML})
 		}
 	}
+
 	return entries
 }
 
@@ -221,14 +247,17 @@ func reseal(entries []tarEntry) []tarEntry {
 func TestDecodeRejectsDamagedArchive(t *testing.T) {
 	t.Parallel()
 	snapshot := example(t)
+
 	encoded, err := Encode(snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	m, err := newManifest(snapshot, source.MaxSourceBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	entries := withManifest(t, snapshot, m)
 	versioned, misnamed, misreferenced, tombstone := m, m, m, m
 	versioned.Version = mediaVersion + 1
@@ -261,11 +290,14 @@ func TestDecodeRejectsDamagedArchive(t *testing.T) {
 			if err := json.Unmarshal(e[0].data, &fields); err != nil {
 				t.Fatal(err)
 			}
+
 			fields["extra"] = 1
+
 			e[0].data, err = json.Marshal(fields)
 			if err != nil {
 				t.Fatal(err)
 			}
+
 			return reseal(e)
 		}), "invalid archive manifest"},
 		{"manifest is not JSON", tarBytes(t, []tarEntry{{name: manifestFile, data: []byte("manifest")}, {name: checksumFile, data: []byte(checksum([]byte("manifest")))}}), "invalid archive manifest"},
@@ -290,6 +322,7 @@ func TestDecodeRejectsDamagedArchive(t *testing.T) {
 			if bytes.Equal(test.data, encoded) {
 				t.Fatal("damaged archive equals the original")
 			}
+
 			if _, err := Decode(bytes.NewReader(test.data)); err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("Decode() = %v, want an error containing %q", err, test.want)
 			}
@@ -299,6 +332,7 @@ func TestDecodeRejectsDamagedArchive(t *testing.T) {
 
 func TestDecodeReportsReadErrors(t *testing.T) {
 	t.Parallel()
+
 	cause := errors.New("connection reset")
 	if _, err := Decode(io.MultiReader(strings.NewReader("partial"), failingReader{cause})); !errors.Is(err, cause) {
 		t.Fatalf("Decode() = %v, want the error of the input", err)

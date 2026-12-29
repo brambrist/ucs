@@ -17,31 +17,38 @@ import (
 
 func fixture(t *testing.T, name string) []byte {
 	t.Helper()
+
 	data, err := os.ReadFile("../testdata/" + name)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	return data
 }
 
 func values(t *testing.T, data []byte) map[string]any {
 	t.Helper()
+
 	var v map[string]any
 	if err := yaml.Unmarshal(data, &v); err != nil {
 		t.Fatal(err)
 	}
+
 	return v
 }
 
 func TestCheckout(t *testing.T) {
 	raw := fixture(t, "checkout.yaml")
+
 	s, err := source.Parse(raw, 17)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if !bytes.Equal(s.YAML(), raw) {
 		t.Fatal("source changed on round trip")
 	}
+
 	for _, tc := range []struct {
 		zone, host       string
 		timeout, retries int
@@ -53,28 +60,36 @@ func TestCheckout(t *testing.T) {
 			if err != nil || snap.Revision != 17 {
 				t.Fatalf("revision %d, error %v", snap.Revision, err)
 			}
+
 			got := values(t, snap.YAML)
+
 			want := map[string]any{"http": map[string]any{"timeoutMs": tc.timeout, "retries": tc.retries}, "features": map[string]any{"coupons": true}}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("got %#v, want %#v", got, want)
 			}
+
 			if tc.host == "worker-01" && !reflect.DeepEqual(got, values(t, fixture(t, "worker-01.resolved.yaml"))) {
 				t.Fatal("host fixture mismatch")
 			}
 		})
 	}
+
 	updated, err := source.Parse(bytes.Replace(raw, []byte("retries: 3"), []byte("retries: 0"), 1), 18)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	sel := ucs.Selector{Application: "checkout", Zone: "dc1", Host: "worker-01"}
+
 	snap, err := updated.Resolve(context.Background(), sel)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if got := values(t, snap.YAML)["http"]; !reflect.DeepEqual(got, map[string]any{"timeoutMs": 500, "retries": 0}) {
 		t.Fatalf("after DC edit: %#v", got)
 	}
+
 	_, err = s.Resolve(context.Background(), ucs.Selector{Application: "checkout", Host: "lonely"})
 	if !errors.Is(err, ucs.ErrInvalidSelector) {
 		t.Fatalf("invalid selector: %v", err)
@@ -101,6 +116,7 @@ func TestInvalidSource(t *testing.T) {
 			if edited == raw {
 				t.Fatal("invalid fixture mutation")
 			}
+
 			if _, err := source.Parse([]byte(edited), 1); err == nil {
 				t.Fatal("accepted invalid source")
 			}
@@ -117,17 +133,21 @@ schema:
 overrides:
   global: {switches: [], enabled: false}
 `)
+
 	s, err := source.Parse(raw, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	snap, err := s.Resolve(context.Background(), ucs.Selector{Application: "example"})
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if !reflect.DeepEqual(values(t, snap.YAML), map[string]any{"switches": []any{}, "enabled": false}) {
 		t.Fatalf("unexpected values: %s", snap.YAML)
 	}
+
 	if _, err := source.Parse(bytes.Replace(raw, []byte("[true]"), []byte("[1]"), 1), 1); err == nil {
 		t.Fatal("accepted invalid item")
 	}
@@ -151,14 +171,17 @@ func TestDataCenterOverrides(t *testing.T) {
 `)...)
 	check := func(raw []byte, dc, zone, host string, want int) {
 		t.Helper()
+
 		src, err := source.Parse(raw, 1)
 		if err != nil {
 			t.Fatal(err)
 		}
+
 		s, err := src.Resolve(context.Background(), ucs.Selector{Application: "checkout", DC: dc, Zone: zone, Host: host})
 		if err != nil {
 			t.Fatal(err)
 		}
+
 		http := values(t, s.YAML)["http"].(map[string]any)
 		if http["retries"] != want {
 			t.Errorf("%s/%s/%s retries = %v, want %d", dc, zone, host, http["retries"], want)
@@ -179,12 +202,14 @@ func TestDataCenterOverrides(t *testing.T) {
 	}); !errors.Is(err, source.ErrPatchDenied) {
 		t.Fatalf("cross-DC patch returned %v", err)
 	}
+
 	updated, err := source.PatchOverrides(raw, patch, func(s ucs.Selector, class string) bool {
 		return s == (ucs.Selector{Application: "checkout", DC: "east"}) && class == "system"
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	check(updated, "east", "unknown", "worker-01", 9)
 	check(updated, "east", "dev", "worker-01", 7)
 }
@@ -214,14 +239,17 @@ overrides:
       branch:
         nested: {description: null}
 `)
+
 	src, err := source.Parse(raw, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	snapshot, err := src.Resolve(context.Background(), ucs.Selector{Application: "example", Zone: "dev"})
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	for path, want := range map[string]any{
 		"branch.name": "sample", "branch.nested.timeout": 30.0,
 		"branch.nested.tags[0]": "primary", "branch.nested.tags[1].port": 42,
@@ -233,9 +261,11 @@ overrides:
 			t.Errorf("%s = %#v, %v, %v; want %#v", path, got, found, err, want)
 		}
 	}
+
 	if _, found, err := snapshot.Lookup("branch.nested.tags[3]"); found || err != nil {
 		t.Fatalf("out-of-range lookup returned found=%v, err=%v", found, err)
 	}
+
 	patch := []byte("zones: {dev: {branch: {nested: {description: null}}}}")
 	if _, err := source.PatchOverrides(raw, patch, func(ucs.Selector, string) bool { return false }); !errors.Is(err, source.ErrPatchDenied) {
 		t.Fatalf("removing explicit null outside a grant returned %v", err)

@@ -33,13 +33,16 @@ func runAgent(ctx context.Context, args []string, getenv func(string) string, st
 	if err != nil {
 		return err
 	}
+
 	reader, err := remote.New(config.upstream, config.token, config.policy)
 	if err != nil {
 		return err
 	}
+
 	if config.output != "" {
 		return agent.RunFile(ctx, reader, config.selector, config.output, logger)
 	}
+
 	return serve(ctx, config.listen, "", "", readHandler(reader, ucs.Selector{}, ""), config.policy.Timeout, logger)
 }
 
@@ -48,6 +51,7 @@ func runAgent(ctx context.Context, args []string, getenv func(string) string, st
 // upstream is left to remote.New, which owns its rules and contacts nothing.
 func parseAgentConfig(args []string, getenv func(string) string, stdout, stderr io.Writer) (*agentConfig, error) {
 	var config agentConfig
+
 	defaults := ucs.DefaultReadPolicy()
 	flags := newFlags("agent", "  ucsd agent [flags] --listen ADDRESS\n"+
 		"  ucsd agent [flags] --output FILE --application NAME [--dc DC] [--zone ZONE] [--host HOST]")
@@ -61,27 +65,34 @@ func parseAgentConfig(args []string, getenv func(string) string, stdout, stderr 
 	flags.DurationVar(&config.policy.Timeout, "read-timeout", defaults.Timeout, "total read deadline")
 	flags.DurationVar(&config.policy.AttemptTimeout, "read-attempt-timeout", defaults.AttemptTimeout, "deadline per read attempt")
 	flags.IntVar(&config.policy.MaxAttempts, "read-max-attempts", defaults.MaxAttempts, "maximum attempts per read")
+
 	if err := parseFlags(flags, args, stdout, stderr); err != nil {
 		return nil, err
 	}
+
 	if flags.NArg() != 0 || (config.listen != "" && config.output != "") {
 		return nil, errors.New("choose loopback or file mode")
 	}
+
 	policy, err := config.policy.Normalized()
 	if err != nil {
 		return nil, fmt.Errorf("--read-* flags: %w", err)
 	}
+
 	config.policy, config.token = policy, getenv("UCS_READ_TOKEN")
 	if config.output == "" {
 		if config.selector != (ucs.Selector{}) {
 			return nil, errors.New("selector flags require file output")
 		}
+
 		if config.listen == "" {
 			config.listen = defaultListen
 		}
+
 		if err := loopbackAddress(config.listen); err != nil {
 			return nil, err
 		}
+
 		return &config, nil
 	}
 	// File mode manages exactly the configuration the selector names. Loopback
@@ -89,6 +100,7 @@ func parseAgentConfig(args []string, getenv func(string) string, stdout, stderr 
 	if err := config.selector.Validate(); err != nil {
 		return nil, err
 	}
+
 	return &config, nil
 }
 
@@ -99,5 +111,6 @@ func loopbackAddress(address string) error {
 	if err != nil || !net.ParseIP(host).IsLoopback() {
 		return errors.New("agent listener requires a numeric loopback address")
 	}
+
 	return nil
 }

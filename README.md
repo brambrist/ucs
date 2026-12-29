@@ -97,7 +97,7 @@ From the repository root, with Go 1.26.12 or newer:
 make check
 ```
 
-`make check` is the local gate that CI runs: formatting (`gofumpt` and `goimports`), `go vet`, `golangci-lint`, and the unit suite with the race detector. The unit suite needs no MongoDB. The linters and formatters are tool dependencies of `go.mod`, so nothing needs a separate install.
+`make check` is the local gate that CI runs: formatting (`gofumpt` and `goimports`), `go vet`, `golangci-lint` (with the `wsl` whitespace linter), and the unit suite with the race detector. The unit suite needs no MongoDB. The linters and formatters are tool dependencies of `go.mod`, so nothing needs a separate install.
 
 The integration tests run against a disposable single-member replica set. Start it, run the suite, and stop it:
 

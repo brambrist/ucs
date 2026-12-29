@@ -31,6 +31,7 @@ func (b *fakeBackend) Setup(ctx context.Context) error {
 	if b.setup != nil {
 		return b.setup(ctx)
 	}
+
 	return nil
 }
 
@@ -41,6 +42,7 @@ func (b *fakeBackend) ExportNamespace(context.Context) (store.ArchiveSnapshot, e
 func (b *fakeBackend) RestoreNamespace(_ context.Context, snapshot store.ArchiveSnapshot) error {
 	restored := snapshot
 	b.restored = &restored
+
 	return b.restoreErr
 }
 

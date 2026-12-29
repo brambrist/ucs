@@ -28,10 +28,12 @@ func main() {
 	if len(os.Args) == 2 {
 		address = os.Args[1]
 	}
+
 	if len(os.Args) > 2 {
 		fmt.Fprintln(os.Stderr, "usage: mongoshutdown [host:port]")
 		os.Exit(2)
 	}
+
 	if err := shutdown(address); err != nil {
 		fmt.Fprintln(os.Stderr, "mongoshutdown:", err)
 		os.Exit(1)
@@ -45,13 +47,17 @@ func shutdown(address string) error {
 	if err != nil {
 		return err
 	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	defer func() { _ = client.Disconnect(ctx) }()
+
 	admin := client.Database("admin")
 	if err := admin.RunCommand(ctx, bson.D{{Key: "hello", Value: 1}}).Err(); err != nil {
 		return fmt.Errorf("no MongoDB server reachable at %s: %w", address, err)
 	}
+
 	_ = admin.RunCommand(ctx, bson.D{{Key: "shutdown", Value: 1}}).Err()
+
 	return nil
 }
