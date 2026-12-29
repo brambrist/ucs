@@ -82,7 +82,10 @@ func parseAgentConfig(args []string, getenv func(string) string, stdout, stderr 
 		if err := loopbackAddress(config.listen); err != nil {
 			return nil, err
 		}
+		return &config, nil
 	}
+	// File mode manages exactly the configuration the selector names. Loopback
+	// mode has no selector of its own: each request brings one.
 	if err := config.selector.Validate(); err != nil {
 		return nil, err
 	}
