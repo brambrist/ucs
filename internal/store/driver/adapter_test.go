@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -179,7 +180,7 @@ func TestReplicaSet(t *testing.T) {
 			t.Fatalf("commit recovery returned revision %d, %v", n, err)
 		}
 		mu.Lock()
-		attempts := append([]commitID(nil), commits...)
+		attempts := slices.Clone(commits)
 		mu.Unlock()
 		if len(attempts) < 2 {
 			t.Fatalf("expected a commit retry, observed %d attempts", len(attempts))

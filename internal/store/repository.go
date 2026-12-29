@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/brambrist/ucs"
@@ -20,26 +21,37 @@ var (
 	// ucs.ErrMissing.
 	ErrMissing = ucs.ErrMissing
 	// ErrScopeDeleted reports access to a configuration scope that was deleted.
+	// Scope ids are namespace-wide, so the scope may have been deleted while
+	// another application last used it.
 	ErrScopeDeleted = errors.New("configuration scope is deleted")
 	// ErrTombstone reports a rollback to a revision that is a tombstone.
 	ErrTombstone = errors.New("cannot roll back to a tombstone")
 	// ErrInvalidStorage reports a source document that cannot be stored as BSON.
 	ErrInvalidStorage = errors.New("configuration cannot be stored as BSON")
-	// ErrCommitIndeterminate reports a commit whose outcome MongoDB did not confirm.
+	// ErrCommitIndeterminate reports a commit whose outcome MongoDB did not
+	// confirm. Publication returns it as an IndeterminateCommit.
 	ErrCommitIndeterminate = errors.New("MongoDB commit outcome is unconfirmed")
 )
 
 // IndeterminateCommit reports a revision commit whose outcome the database
-// did not confirm. Revision may or may not be visible afterwards, so re-read
-// the head before retrying the mutation. Err is the cause. Return it by value.
+// did not confirm. Revision is the revision the publication attempted; it may
+// or may not be visible afterwards, so re-read the head before retrying the
+// mutation. Err is the cause. Publish returns a *IndeterminateCommit, and the
+// methods have value receivers: errors.Is matches both forms against
+// ErrCommitIndeterminate, and errors.As extracts the pointer that Publish
+// returns.
 type IndeterminateCommit struct {
 	Revision int64
 	Err      error
 }
 
 func (e IndeterminateCommit) Error() string {
-	return fmt.Sprintf("revision %d commit is unconfirmed; re-read the head before retrying: %v", e.Revision, e.Err)
+	causes := strings.ReplaceAll(e.Err.Error(), "\n", "; ")
+	return fmt.Sprintf("revision %d commit is unconfirmed; re-read the head before retrying: %s", e.Revision, causes)
 }
+
+// Is reports ErrCommitIndeterminate for every unconfirmed commit.
+func (e IndeterminateCommit) Is(target error) bool { return target == ErrCommitIndeterminate }
 
 func (e IndeterminateCommit) Unwrap() error { return e.Err }
 
@@ -57,7 +69,7 @@ type Revision struct {
 	Application  string
 	Number       int64
 	Deleted      bool
-	YAML         []byte `bson:"yaml,omitempty"`
+	YAML         []byte
 	Actor        string
 	Operation    string
 	CreatedAt    time.Time
@@ -96,18 +108,21 @@ func (v Revision) Metadata() RevisionMetadata {
 // ErrMissing for a missing or pruned version. AdvanceHead uses a revision
 // precondition, including insert-if-absent when expected is zero.
 type Transaction interface {
-	LockNamespace() error
 	Head(application string) (Head, error)
 	Revision(application string, number int64) (Revision, error)
 	ListRevisions(application string) ([]RevisionMetadata, error)
 	AdvanceHead(application string, expected int64, next Head) error
+	// InsertRevision stores the revision and serializes the transaction's
+	// writes with every other write path of the database binding.
 	InsertRevision(Revision) error
 	PruneThrough(application string, number int64) error
 }
 
 // Transactions runs the callback in a snapshot transaction. The adapter may
 // replay the callback on a transient transaction error. It must retry ambiguous
-// commits on the same transaction and return nil only after confirmed commit.
+// commits on the same transaction and return nil only after confirmed commit;
+// when it cannot confirm the outcome, the returned error wraps
+// ErrCommitIndeterminate.
 type Transactions interface {
 	WithinTransaction(context.Context, func(Transaction) error) error
 }
@@ -188,8 +203,11 @@ func (m Mutation) validate() error {
 }
 
 // Publish validates before opening a transaction. Its result is zero on every
-// error, including an unconfirmed commit. Rollback copies a retained version
-// into a new revision and preserves the actor and target of the rollback.
+// error. When the database does not confirm the commit, the error is an
+// IndeterminateCommit that names the revision the publication attempted; it may
+// or may not be visible, so re-read before retrying. Rollback copies a retained
+// version into a new revision and preserves the actor and target of the
+// rollback.
 func (r *Repository) Publish(ctx context.Context, m Mutation) (int64, error) {
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
@@ -200,13 +218,8 @@ func (r *Repository) Publish(ctx context.Context, m Mutation) (int64, error) {
 		return 0, err
 	}
 	at := time.Now().UTC()
-	var number int64
+	var candidate Revision
 	err := r.db.WithinTransaction(ctx, func(tx Transaction) error {
-		if m.Operation == Create {
-			if err := tx.LockNamespace(); err != nil {
-				return err
-			}
-		}
 		head, err := tx.Head(m.Application)
 		if err != nil {
 			return err
@@ -232,6 +245,7 @@ func (r *Repository) Publish(ctx context.Context, m Mutation) (int64, error) {
 			}
 			next.YAML = prev.YAML
 		}
+		candidate = next
 		if err := tx.AdvanceHead(m.Application, head.Number, Head{Number: next.Number, Deleted: next.Deleted}); err != nil {
 			return err
 		}
@@ -243,13 +257,21 @@ func (r *Repository) Publish(ctx context.Context, m Mutation) (int64, error) {
 				return err
 			}
 		}
-		number = next.Number
 		return nil
 	})
 	if err != nil {
-		return 0, err
+		return 0, unconfirmed(candidate.Number, err)
 	}
-	return number, nil
+	return candidate.Number, nil
+}
+
+// unconfirmed attaches the revision a publication attempted to an error that
+// reports an unconfirmed commit, and returns every other error unchanged.
+func unconfirmed(number int64, err error) error {
+	if !errors.Is(err, ErrCommitIndeterminate) {
+		return err
+	}
+	return &IndeterminateCommit{Revision: number, Err: err}
 }
 
 // Current reads the head and its source from the same snapshot.

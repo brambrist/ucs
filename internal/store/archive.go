@@ -19,9 +19,9 @@ var (
 // application, the number of its latest revision, and whether that revision is
 // a tombstone.
 type ArchiveHead struct {
-	Application string `bson:"_id" json:"application"`
-	Number      int64  `bson:"number" json:"revision"`
-	Deleted     bool   `bson:"deleted" json:"deleted"`
+	Application string `json:"application"`
+	Number      int64  `json:"revision"`
+	Deleted     bool   `json:"deleted"`
 }
 
 // ArchiveSnapshot is a portable copy of a whole namespace: every head and every

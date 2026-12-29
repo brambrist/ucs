@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -23,8 +25,6 @@ type snapshot struct {
 	revisions map[revisionKey]Revision
 	failPrune error
 }
-
-func (s *snapshot) LockNamespace() error { return nil }
 
 func (s *snapshot) Head(app string) (Head, error) { return s.heads[app], nil }
 func (s *snapshot) Revision(app string, n int64) (Revision, error) {
@@ -77,6 +77,8 @@ func (s *snapshot) PruneThrough(app string, n int64) error {
 	return nil
 }
 
+// memoryTransactions commits a staged snapshot and then reports afterCommit,
+// which is how an acknowledgement can be lost after a commit took effect.
 type memoryTransactions struct {
 	mu sync.Mutex
 	snapshot
@@ -166,7 +168,7 @@ func TestConcurrentPublications(t *testing.T) {
 	for _, op := range []Operation{Create, Update} {
 		m.Operation = op
 		results := make(chan error, 2)
-		for i := 0; i < 2; i++ {
+		for range 2 {
 			go func(candidate Mutation) { _, err := r.Publish(ctx, candidate); results <- err }(m)
 		}
 		first, second := <-results, <-results
@@ -221,29 +223,102 @@ func TestPublicationFailureBoundaries(t *testing.T) {
 }
 
 func TestIndeterminateCommit(t *testing.T) {
+	t.Parallel()
 	cause := errors.New("connection lost")
-	var err error = IndeterminateCommit{Revision: 7, Err: cause}
+	var err error = &IndeterminateCommit{Revision: 7, Err: cause}
 	if got, want := err.Error(), "revision 7 commit is unconfirmed; re-read the head before retrying: connection lost"; got != want {
 		t.Fatalf("Error() = %q, want %q", got, want)
+	}
+	if !errors.Is(err, ErrCommitIndeterminate) {
+		t.Fatal("errors.Is does not report ErrCommitIndeterminate")
 	}
 	if !errors.Is(err, cause) {
 		t.Fatal("errors.Is does not reach the cause through Unwrap")
 	}
-	var commit IndeterminateCommit
-	if !errors.As(fmt.Errorf("publish: %w", err), &commit) || commit.Revision != 7 {
+	var commit *IndeterminateCommit
+	if !errors.As(fmt.Errorf("publish: %w", err), &commit) || commit == nil || commit.Revision != 7 {
 		t.Fatalf("errors.As through a wrapper = %+v, want revision 7", commit)
+	}
+	// The value form reports the sentinel as well.
+	if !errors.Is(IndeterminateCommit{Revision: 7, Err: cause}, ErrCommitIndeterminate) {
+		t.Fatal("errors.Is does not report ErrCommitIndeterminate for a value")
+	}
+	expired := &IndeterminateCommit{Revision: 7, Err: errors.Join(context.DeadlineExceeded, cause)}
+	if !errors.Is(expired, context.DeadlineExceeded) || !errors.Is(expired, cause) || strings.Contains(expired.Error(), "\n") {
+		t.Fatalf("joined causes are not kept reachable on one line: %q", expired.Error())
+	}
+}
+
+// TestPublicationReportsUnconfirmedCommit checks that a publication whose
+// commit the database does not confirm returns the revision it attempted.
+func TestPublicationReportsUnconfirmedCommit(t *testing.T) {
+	// Retention one makes every publication after the first run the prune.
+	r, db, m := setup(t, 1)
+	ctx := context.Background()
+	if _, err := r.Publish(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	cause := errors.New("acknowledgement lost")
+	db.afterCommit = errors.Join(ErrCommitIndeterminate, cause)
+	m.Operation, m.Expected = Update, 1
+	n, err := r.Publish(ctx, m)
+	var commit *IndeterminateCommit
+	if n != 0 || !errors.Is(err, ErrCommitIndeterminate) || !errors.Is(err, cause) || !errors.As(err, &commit) || commit.Revision != 2 {
+		t.Fatalf("unconfirmed commit: revision %d, %v", n, err)
+	}
+	// The commit took effect: the caller re-reads, and a retry against the
+	// revision it saw before conflicts.
+	db.afterCommit = nil
+	if v, err := r.Current(ctx, m.Application); err != nil || v.Number != 2 {
+		t.Fatalf("head after the unconfirmed commit: %d, %v", v.Number, err)
+	}
+	if _, err := r.Publish(ctx, m); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale retry: %v", err)
+	}
+	// Any other failure is returned as it is, without a revision.
+	db.failPrune = errors.New("prune failed")
+	m.Expected = 2
+	if _, err := r.Publish(ctx, m); !errors.Is(err, db.failPrune) || errors.As(err, &commit) {
+		t.Fatalf("failure inside the transaction: %v", err)
 	}
 }
 
 func TestSnapshotRevision(t *testing.T) {
-	for number, want := range map[int64]uint64{1: 1, 42: 42, 1<<63 - 1: 1<<63 - 1} {
-		if got, err := SnapshotRevision(number); err != nil || got != want {
-			t.Fatalf("SnapshotRevision(%d) = %d, %v; want %d and no error", number, got, err, want)
+	t.Parallel()
+	for _, test := range []struct {
+		number int64
+		want   uint64
+	}{
+		{1, 1},
+		{42, 42},
+		{math.MaxInt64, math.MaxInt64},
+	} {
+		if got, err := SnapshotRevision(test.number); err != nil || got != test.want {
+			t.Errorf("SnapshotRevision(%d) = %d, %v; want %d and no error", test.number, got, err, test.want)
 		}
 	}
-	for _, number := range []int64{0, -1, -1 << 63} {
-		if got, err := SnapshotRevision(number); err == nil || got != 0 {
-			t.Fatalf("SnapshotRevision(%d) = %d, %v; want zero and an error", number, got, err)
+	for _, number := range []int64{0, -1, math.MinInt64} {
+		got, err := SnapshotRevision(number)
+		if got != 0 || err == nil || !strings.Contains(err.Error(), fmt.Sprint(number)) {
+			t.Errorf("SnapshotRevision(%d) = %d, %v; want zero and an error naming the number", number, got, err)
 		}
+	}
+}
+
+func TestListVersions(t *testing.T) {
+	r, _, m := setup(t, 3)
+	ctx := context.Background()
+	if _, err := r.ListVersions(ctx, m.Application); !errors.Is(err, ErrMissing) {
+		t.Fatalf("versions of an application that was never created: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := r.Publish(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+		m.Operation, m.Expected = Update, m.Expected+1
+	}
+	versions, err := r.ListVersions(ctx, m.Application)
+	if err != nil || len(versions) != 2 || versions[0].Number != 2 || versions[1].Number != 1 {
+		t.Fatalf("unexpected history: %+v, %v", versions, err)
 	}
 }
