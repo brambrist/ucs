@@ -74,10 +74,9 @@ Edit `api/openapi.yaml`; see [api/README.md](../api/README.md). Every operation 
 
 ## Writing aids
 
-- Diagrams: a fenced block with the language `mermaid`. The theme bundles Mermaid, so the page loads nothing from a CDN.
+- Diagrams: a fenced block with the language `mermaid`. The theme renders them itself and loads Mermaid 11 from a CDN on a page that has one, the only third-party request the site makes. Fonts are system fonts and Redoc is bundled, so every other page renders the same way on an intranet.
 - Admonitions: `!!! note "Title"` for a note, `??? note "Title"` for a collapsible one. Tabbed blocks and key sequences (`++ctrl+c++`) are enabled too.
 - Code blocks get a copy button; every heading gets an anchor link.
-- Site fonts are system fonts, so the site makes no third-party requests and renders the same way on an intranet.
 
 ## Definition of done
 

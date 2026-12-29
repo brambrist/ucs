@@ -86,8 +86,8 @@ validation:
 
 theme:
   name: material
-  # System fonts only: the site makes no third-party requests, so it renders
-  # the same way on an intranet.
+  # System fonts only: the site loads no web fonts, so it renders the same
+  # way on an intranet.
   font: false
   features:
     - content.code.copy
@@ -149,7 +149,9 @@ markdown_extensions:
   - pymdownx.snippets
   - pymdownx.superfences:
       custom_fences:
-        # ```mermaid blocks: the theme bundles the Mermaid script, no CDN.
+        # ```mermaid blocks. The theme renders them itself and, on a page that
+        # has one, loads Mermaid 11 from unpkg at view time: the only
+        # third-party request the site makes.
         - name: mermaid
           class: mermaid
           format: !!python/name:pymdownx.superfences.fence_code_format
