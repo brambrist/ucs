@@ -1,0 +1,27 @@
+# Build context for build/Dockerfile: keep what `go build ./cmd/...` reads and
+# leave out everything else. Version metadata is passed with --build-arg
+# because .git is not in the context. See build/README.md.
+
+# Local build outputs; bin/ also holds the data directory of the local MongoDB
+bin/
+coverage.out
+*.out
+
+# Git, CI and editors
+.git/
+.github/
+.idea/
+.vscode/
+
+# Documentation, specifications and test fixtures
+docs/
+test/
+specs/
+*.md
+**/*.md
+
+# Documentation tooling and output (make docs-install, make docs-build)
+.venv/
+tools/docs/
+site/
+.vale/

@@ -1,0 +1,132 @@
+# golangci-lint configuration, schema version 2.
+#
+# Run with `make lint` (or `go tool golangci-lint run ./...`); the tool version
+# is pinned in go.mod. `default: none` plus an explicit enable list keeps the
+# rule set deliberate, so upgrading golangci-lint never adds linters silently.
+
+version: "2"
+
+run:
+  # The full repository lints in a few seconds; the generous limit only guards
+  # against a hung analysis on a cold module cache.
+  timeout: 5m
+
+formatters:
+  enable:
+    - gofmt
+    - gofumpt
+    - goimports
+
+  settings:
+    gofmt:
+      simplify: true
+    gofumpt:
+      module-path: github.com/brambrist/ucs
+    goimports:
+      local-prefixes:
+        - github.com/brambrist/ucs
+
+  exclusions:
+    # Only files carrying the canonical "Code generated ... DO NOT EDIT."
+    # header are skipped. The default "lax" mode also skips any file whose
+    # comments merely contain "do not edit", which would silence hand-written
+    # code.
+    generated: strict
+
+linters:
+  default: none
+
+  enable:
+    # Correctness.
+    - errcheck       # unchecked errors
+    - govet          # go vet passes
+    - staticcheck    # bugs and deprecated API use
+    - ineffassign    # assignments whose value is never used
+    - unused         # dead constants, variables, functions and types
+    - durationcheck  # two durations multiplied together
+    - bodyclose      # HTTP response bodies not closed
+    - noctx          # HTTP requests without a context
+    - errorlint      # error wrapping: errors.Is/As, %w
+    - unconvert      # redundant type conversions
+    - unparam        # unused function parameters and always-same results
+
+    # Security.
+    - gosec
+
+    # Style and conventions.
+    - misspell
+    - predeclared    # shadowing of predeclared identifiers
+    - revive
+    - sloglint
+    - nolintlint
+    - wsl_v5          # blank lines between statement groups
+
+  settings:
+    misspell:
+      locale: US
+
+    wsl_v5:
+      # github.com/bombsimon/wsl/v5, the major golangci-lint v2 bundles under
+      # this name (the plain `wsl` is the deprecated v4). The library's default
+      # preset runs whole, with no check disabled: once applied, its blank-line
+      # rules left gofumpt and goimports nothing to change, and the
+      # table-driven tests need no test-file exclusion.
+      default: default
+
+    gosec:
+      # G304 (file inclusion via variable) is excluded because every path that
+      # reaches os.Open/os.ReadFile is validated at the API boundary before it
+      # is used; the file access itself cannot re-prove that.
+      excludes:
+        - G304
+
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+
+    sloglint:
+      # Only forbid mixing key-value pairs and slog.Attr in one call; the other
+      # checks (static messages, key naming, separate lines) are left off.
+      no-mixed-args: true
+
+    revive:
+      # The explicit list is revive's own default rule set, spelled out so the
+      # enabled rules do not change with the revive version bundled in
+      # golangci-lint. Listing rules replaces the defaults: nothing runs that is
+      # not named here.
+      rules:
+        - name: blank-imports
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: dot-imports
+        - name: empty-block
+        - name: error-naming
+        - name: error-return
+        - name: error-strings
+        - name: errorf
+        - name: exported
+        - name: increment-decrement
+        - name: indent-error-flow
+        - name: package-comments
+        - name: range
+        - name: receiver-naming
+        - name: redefines-builtin-id
+        - name: superfluous-else
+        - name: time-naming
+        - name: unexported-return
+        - name: unreachable-code
+        - name: unused-parameter
+        - name: var-declaration
+        - name: var-naming
+
+  exclusions:
+    generated: strict
+
+    # No exclusion presets: std-error-handling would hide exactly the unchecked
+    # Close, Flush and Remove calls that errcheck is enabled to find.
+
+issues:
+  # Report every issue; the default caps hide most of a category behind
+  # "N issues were hidden" and make the fix loop guess.
+  max-issues-per-linter: 0
+  max-same-issues: 0

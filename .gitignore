@@ -1,37 +1,34 @@
-handoff.md
-tools/strata/codex-with-strata
-tools/strata/go.mod
-tools/strata/go.sum
-tools/strata/main_test.go
-tools/strata/main.go
-tools/strata/README.md
-tools/strata/sources.go
-tools/strata/sources_test.go
-tools/strata/ledger.go
-tools/strata/strata
-*.tgz
-AGENTS.md
-bin
-tools/strata/fetch.go
-tools/strata/services_test.go
-tools/strata/services.go
-tools/ucs-load/main_test.go
-tools/ucs-load/main.go
-tools/ucs-load/README.md
-tools/ucs-prefill/prefill.py
-tools/ucs-prefill/README.md
-tools/ucs-prefill/__pycache__/prefill.cpython-314.pyc
-short.md
-/start-local.sh
-/ucsd.local.yaml
-/stop-local.sh
-/.ucsd.local.pid
+# Build outputs (make build / make cover)
+/bin/
+coverage.out
+*.out
 
+# IDE
+.idea/
+*.iml
+
+# OS
+.DS_Store
+
+# Local environments (make docs-install)
+/.venv/
+node_modules/
+__pycache__/
+
+# Documentation site (make docs-build) and tool caches (make docs-install,
+# make docs-link-check)
+/site/
+/.vale/styles/*
+!/.vale/styles/config/
+.lycheecache
+
+# Local UCS settings
 ucsd.yaml
 .ucsd.yaml
-ucs-agent.yaml
-.ucs-agent.yaml
 ucsctl.yaml
 .ucsctl.yaml
+ucs-agent.yaml
+.ucs-agent.yaml
+/ucsd.local.yaml
 /ucs-agent.local.yaml
 /ucsctl.local.yaml

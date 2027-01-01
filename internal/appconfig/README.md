@@ -3,7 +3,7 @@
 Register non-secret flags with built-in defaults before parsing. Resolve YAML
 only after parsing all arguments, including flags following a CLI operand.
 `flags.Visit` records explicit flags before file values are applied.
-`Settings.Options` reports provenance and masks credentials and endpoints.
+`Resolve` returns provenance with masked endpoints. `Options.Credentials` records the presence of environment values without storing them.
 
 `MongoURI` takes a credential-free MongoDB base, a separate credential pair
 and the replica-set name. It escapes user info and retains unrelated query

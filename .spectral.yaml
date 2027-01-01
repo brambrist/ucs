@@ -1,0 +1,36 @@
+# Spectral ruleset for api/openapi.yaml. Run with `make docs-api-lint`.
+#
+# `spectral:oas` is the OpenAPI recommended set: document structure, examples,
+# parameters, references and security definitions. Spectral exits non-zero only
+# on errors, so the rules the UCS contract must satisfy are overridden to
+# `error` below; the remaining `spectral:oas` rules report as warnings.
+extends:
+  - spectral:oas
+documentationUrl: https://github.com/brambrist/ucs/blob/main/api/README.md
+rules:
+  # Clients and the generated reference key on operation ids.
+  operation-operationId: error
+  # Every operation is filed under a tag declared in the top-level `tags`, which
+  # is what groups it in the rendered reference.
+  operation-tags: error
+  operation-tag-defined: error
+  # The contract names at least the loopback listener so examples resolve.
+  oas3-api-servers: error
+  operation-success-response: error
+  # Examples must validate against the schema they sit next to, and a route
+  # removed from the contract must take its components with it: the route
+  # tables of the server are the whole surface (see the test
+  # TestOpenAPIContractMatchesRoutes in internal/server/routes_test.go).
+  oas3-valid-schema-example: error
+  oas3-unused-component: error
+  ucs-operation-id-lower-camel-case:
+    description: Operation ids are lowerCamelCase, like the handler names in internal/server.
+    message: "Operation id must be lowerCamelCase, got '{{value}}'."
+    severity: error
+    given:
+      - $.paths[*][get,put,post,delete,options,head,patch,trace]
+    then:
+      field: operationId
+      function: pattern
+      functionOptions:
+        match: ^[a-z][a-zA-Z0-9]*$

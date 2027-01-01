@@ -1,0 +1,9 @@
+# Prettier formats every Markdown and YAML file (make docs-format writes,
+# make docs-lint checks). Scope: "*.md" and "*.{yaml,yml}" from the repository
+# root, minus .prettierignore.
+
+# Keep the line wrap the author chose; reflowing would bury changes in diffs.
+proseWrap: preserve
+# Never touch the code examples inside fenced blocks: an example is content,
+# and prettier would expand a deliberate one-liner into a bracketed list.
+embeddedLanguageFormatting: "off"
