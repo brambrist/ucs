@@ -91,3 +91,10 @@ func ExampleReader_Fetch() {
 }
 
 // --8<-- [end:fetch]
+
+// ExampleNewWithOptions shows a dedicated transport for a test endpoint.
+func ExampleNewWithOptions() {
+	_, err := remote.NewWithOptions("https://test.example.org", "test-token", ucs.DefaultReadPolicy(), remote.Options{SkipTLSVerify: true})
+	fmt.Println(err)
+	// Output: <nil>
+}

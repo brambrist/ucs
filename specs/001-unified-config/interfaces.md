@@ -51,6 +51,8 @@ Grants include an action, application and option class (business or system). Zon
 
 ## DevOps CLI
 
+> **Current implementation (2027-01-01):** `ucsctl schema apply|check` and `ucsd storage schema apply|check` use `UCS_SCHEMA_MONGO_URI` to provision or verify the MongoDB storage schema. The server checks the `schema` marker with `UCS_MONGO_URI` before warmup. The `schema_version` marker records legacy migration separately. [Configuration](../../docs/reference/configuration.md) covers YAML precedence and the test-only TLS options.
+
     ucsctl download checkout --out checkout.yaml
     ucsctl upload checkout.yaml --if-match '"r12"'
     ucsctl upload checkout.yaml --create

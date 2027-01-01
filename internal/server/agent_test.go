@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"io"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -98,7 +99,8 @@ func TestParseAgentConfig(t *testing.T) {
 					t.Fatalf("parseAgentConfig() error = %v, want none", err)
 				}
 
-				if *config != test.want {
+				config.options = nil
+				if !reflect.DeepEqual(*config, test.want) {
 					t.Errorf("parseAgentConfig() = %+v, want %+v", *config, test.want)
 				}
 

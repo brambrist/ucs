@@ -4,9 +4,13 @@
 
 - `ucsd server` serves resolved configuration over HTTP and, when its credentials are set, the administration API.
 - `ucsd agent` keeps a YAML file in step with one selector, or serves the read route on the host's loopback interface.
-- `ucsd storage` maintains MongoDB storage: `migrate` and `delete-scope`.
+- `ucsd storage` maintains MongoDB storage with `schema apply`, `schema check`, `migrate` and `delete-scope`.
 
 The commands are implemented in [`internal/server`](../../internal/server); [`main.go`](main.go) only sets up signals, the logger, the exit code, and `--version`. Build it from the repository root with `make build`, which writes `bin/ucsd`.
+
+Before server startup, run `ucsd storage schema apply` with `UCS_SCHEMA_MONGO_URI`. The server uses `UCS_MONGO_URI` to check the version and access data. Use `--config PATH` for non-secret settings. See [configuration](../../docs/reference/configuration.md).
+
+The server and agent read `.ucsd.yaml` and `.ucs-agent.yaml` respectively. For test endpoints, `--mongo-tls-skip-verify` and `--upstream-tls-skip-verify` disable verification for their respective clients and log a warning.
 
 ## Help and version
 

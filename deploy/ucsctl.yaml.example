@@ -1,0 +1,2 @@
+admin-url: https://ucs.example.org
+admin-tls-skip-verify: false

@@ -34,16 +34,20 @@ func (c *command) archive(ctx context.Context, args []string) error {
 		return errors.New("the archive commands take no arguments; see ucsctl --help")
 	}
 
-	if *path == "" {
-		return errors.New("an archive path is required")
-	}
-
 	tokenEnv := "UCS_RESTORE_TOKEN" //nolint:gosec // an environment variable name, not a credential
 	if backup {
 		tokenEnv = "UCS_BACKUP_TOKEN" //nolint:gosec // an environment variable name, not a credential
 	}
 
-	client, err := newAdminClient(c.getenv, tokenEnv, archiveRequestTimeout)
+	if err := c.resolve(flags, tokenEnv); err != nil {
+		return err
+	}
+
+	if *path == "" {
+		return errors.New("an archive path is required")
+	}
+
+	client, err := c.newAdminClient(flags, tokenEnv, archiveRequestTimeout)
 	if err != nil {
 		return err
 	}

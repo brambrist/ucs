@@ -12,21 +12,29 @@ Every command runs from the repository root after `make build`, and puts the bin
 
 ## Start a server that serves every selector
 
+Apply the storage schema once per database before starting the server. For this disposable replica set, the schema administrator and data service use the same URI. In deployment, give the schema administrator a separate URI with collection and index privileges. The server needs data access and change streams.
+
 Generate a read credential and start the server with it:
 
 ```sh
 export UCS_MONGO_URI='mongodb://127.0.0.1:27018/?replicaSet=ucs-test'
+UCS_SCHEMA_MONGO_URI="$UCS_MONGO_URI" bin/ucsctl schema apply --database ucs
+UCS_SCHEMA_MONGO_URI="$UCS_MONGO_URI" bin/ucsctl schema check --database ucs
 export UCS_READ_ALL_TOKEN="$(openssl rand -hex 32)"
 bin/ucsd server --database ucs
 ```
 
 `UCS_READ_ALL_TOKEN` lets every reader with the token read every selector of the database. `--database` defaults to `ucs`, and `--listen` defaults to `127.0.0.1:8080`.
 
-The server logs one JSON line per event on stderr. The first tells you where it listens:
+The server logs one JSON line per event on stderr. After the startup settings, the listener message shows the address:
 
 ```json
 {"time":"2026-12-29T13:37:20.090457+03:00","level":"INFO","msg":"UCS listener started","component":"ucsd","address":"127.0.0.1:8080"}
 ```
+
+For explicit setup at startup, set `UCS_SCHEMA_MONGO_URI` and pass `--storage-setup` with a validated admin, backup, or restore token. The server closes that connection after setup and checks the version through `UCS_MONGO_URI`.
+
+For a YAML-based launch, copy `deploy/ucsd.yaml.example` to `.ucsd.yaml` or name the file with `--config PATH`. Use the same environment variables for credentials. For example, `bin/ucsd server --config server.yaml --storage-setup=false` skips setup even if the file enables it.
 
 ## What happens at startup
 
@@ -34,7 +42,7 @@ The server runs five steps in a fixed order, and each one can end the process wi
 
 1. Validate the command line: the read policy, every credential, the grant files, and the listener. Nothing contacts MongoDB before this step passes.
 2. Connect the MongoDB client with retryable reads disabled, because UCS owns read retries itself.
-3. Set up storage, but only when the server writes. With `UCS_ADMIN_TOKEN` or `UCS_RESTORE_TOKEN` set, the server creates the five collections and their indexes, which takes privileges a read-only user lacks.
+3. Check storage version 2 before warmup. A missing marker requires `ucsctl schema apply`. A mismatch reports both versions. For a test startup, `--force-schema-override` permits either condition with a warning. A database or decoding error still stops startup.
 4. Warm the read cache: subscribe to changes of the `heads` collection, read the current revision of every live application in one snapshot, resolve the declared views, and apply the changes that arrived meanwhile. One attempt takes at most 30 seconds.
 5. Listen and serve.
 
@@ -53,11 +61,11 @@ bin/ucsd server \
   --admin-actor operator
 ```
 
-| Credential          | Routes it enables                                   | Flags it needs                                            |
-| ------------------- | --------------------------------------------------- | --------------------------------------------------------- |
-| `UCS_ADMIN_TOKEN`   | Publish, read, and roll back the source of one app. | `--admin-application`, `--admin-actor`                    |
-| `UCS_BACKUP_TOKEN`  | `GET /admin/v1/backup`.                             | None.                                                     |
-| `UCS_RESTORE_TOKEN` | `POST /admin/v1/restore`.                           | None. It also makes the server set up storage at startup. |
+| Credential          | Routes it enables                                   | Flags it needs                         |
+| ------------------- | --------------------------------------------------- | -------------------------------------- |
+| `UCS_ADMIN_TOKEN`   | Publish, read, and roll back the source of one app. | `--admin-application`, `--admin-actor` |
+| `UCS_BACKUP_TOKEN`  | `GET /admin/v1/backup`.                             | None.                                  |
+| `UCS_RESTORE_TOKEN` | `POST /admin/v1/restore`.                           | None.                                  |
 
 A source administrator has full access to its application unless you narrow it with `--admin-override-grants`. [Administer with ucsctl](administer-with-ucsctl.md) shows both roles at work, and [Configuration](../reference/configuration.md) lists every flag.
 
@@ -137,6 +145,9 @@ Every startup failure prints one `ERROR` line on stderr and exits with code 1. T
 
 | `error` in the log line                                            | Cause                                                                                                  |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| `check MongoDB schema: MongoDB schema missing`                     | Run `ucsctl schema apply` on this database with `UCS_SCHEMA_MONGO_URI`.                                |
+| `check MongoDB schema: MongoDB schema version mismatch`            | Compare the stored and required versions. Use `--force-schema-override` only for an intentional test.  |
+| `set UCS_SCHEMA_MONGO_URI for --storage-setup`                     | Explicit startup setup requires the schema administrator URI.                                          |
 | `set UCS_MONGO_URI and specify a database`                         | `UCS_MONGO_URI` is empty.                                                                              |
 | `set UCS_READ_ALL_TOKEN for all selectors or UCS_READ_TOKEN ...`   | No read credential is set.                                                                             |
 | `UCS_READ_ALL_TOKEN cannot be combined with UCS_READ_TOKEN or ...` | Both read credentials are set, or the all-selector token comes with a selector flag.                   |

@@ -2,7 +2,7 @@
 
 A read credential comes in one of two kinds. The all-selector credential opens every selector of the database, and a scoped credential opens only the selectors you name at startup. This guide shows how to choose between them and how to configure a scoped credential.
 
-The commands run from the repository root after `make build`.
+The commands run from the repository root after `make build`. Prepare the database with [schema setup](migrate-storage.md#prepare-a-database) before launching the server.
 
 ## Choose the kind of credential
 

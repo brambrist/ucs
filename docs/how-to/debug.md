@@ -16,20 +16,28 @@ bin/ucsd server --database ucs 2>&1 | jq --unbuffered -r '[.level, .msg, (.error
 
 These are the events you meet, apart from the one-line startup errors that [Run the server](run-server.md) lists:
 
-| Level   | `msg`                                                                                  | Fields          | Meaning                                                                       |
-| ------- | -------------------------------------------------------------------------------------- | --------------- | ----------------------------------------------------------------------------- |
-| `INFO`  | `UCS listener started`                                                                 | `address`       | The listener is up.                                                           |
-| `WARN`  | `UCS subscription interrupted`                                                         | `error`, `open` | The change stream ended. The reader isn't ready until it resumes.             |
-| `WARN`  | `UCS subscription reconnect failed`                                                    | `error`         | One reconnect attempt failed. The next follows after a backoff.               |
-| `INFO`  | `UCS subscription restored`                                                            | `after`         | The stream is back. `after` is how long the reader wasn't ready.              |
-| `INFO`  | `configuration synced`                                                                 | `revision`      | The agent wrote a new representation to its file.                             |
-| `INFO`  | `configuration missing`                                                                | None            | The agent got `404` and removed its file.                                     |
-| `WARN`  | `configuration sync failed`                                                            | `error`         | The agent's fetch failed. The file stays as it was.                           |
-| `ERROR` | `upstream rejected the agent credential; check UCS_READ_TOKEN and the upstream grants` | `error`         | The agent got `401` or `403`. The file stays as it was.                       |
-| `ERROR` | `ucsd stopped`                                                                         | `error`         | The process exits with code 1. The `error` names the cause.                   |
-| `ERROR` | `http: TLS handshake error from ...`                                                   | None            | A client spoke plain HTTP to a TLS listener, or didn't trust the certificate. |
+| Level   | `msg`                                                                                  | Fields                            | Meaning                                                                       |
+| ------- | -------------------------------------------------------------------------------------- | --------------------------------- | ----------------------------------------------------------------------------- |
+| `INFO`  | `UCS startup`                                                                          | `mode`, `options`, build metadata | The effective settings and their sources.                                     |
+| `WARN`  | `starting with --force-schema-override`                                                | `error`                           | The server accepted a missing or mismatched schema marker.                    |
+| `INFO`  | `UCS listener started`                                                                 | `address`                         | The listener is up.                                                           |
+| `WARN`  | `UCS subscription interrupted`                                                         | `error`, `open`                   | The change stream ended. The reader isn't ready until it resumes.             |
+| `WARN`  | `UCS subscription reconnect failed`                                                    | `error`                           | One reconnect attempt failed. The next follows after a backoff.               |
+| `INFO`  | `UCS subscription restored`                                                            | `after`                           | The stream is back. `after` is how long the reader wasn't ready.              |
+| `INFO`  | `configuration synced`                                                                 | `revision`                        | The agent wrote a new representation to its file.                             |
+| `INFO`  | `configuration missing`                                                                | None                              | The agent got `404` and removed its file.                                     |
+| `WARN`  | `configuration sync failed`                                                            | `error`                           | The agent's fetch failed. The file stays as it was.                           |
+| `ERROR` | `upstream rejected the agent credential; check UCS_READ_TOKEN and the upstream grants` | `error`                           | The agent got `401` or `403`. The file stays as it was.                       |
+| `ERROR` | `ucsd stopped`                                                                         | `error`                           | The process exits with code 1. The `error` names the cause.                   |
+| `ERROR` | `http: TLS handshake error from ...`                                                   | None                              | A client spoke plain HTTP to a TLS listener, or didn't trust the certificate. |
 
-The logs never contain configuration values. An agent error carries an excerpt of the upstream's response body, with the token replaced by `[redacted]`.
+The startup event contains non-secret command settings. It masks tokens and connection URLs. An agent error carries an excerpt of the upstream's response body, with the token replaced by `[redacted]`.
+
+To see where the server got its settings, filter the startup event. The `config` option shows the file path or that defaults are in use.
+
+```sh
+bin/ucsd server 2>&1 | jq --unbuffered 'select(.msg == "UCS startup") | .options'
+```
 
 ## Inspect the database
 
@@ -46,7 +54,8 @@ mongosh --quiet "$UCS_MONGO_URI" --eval 'db.getSiblingDB("ucs").heads.find().for
 | Which revisions are retained, and who wrote them?   | `db.revisions.find({application: "checkout"}, {source: 0, yaml: 0}).forEach(printjson)`        |
 | Which overrides exist, and for which scopes?        | `db.config_fragments.find({application_id: "checkout", is_deleted: false}).forEach(printjson)` |
 | Which zones and hosts exist, and which are deleted? | `db.config_scopes.find().forEach(printjson)`                                                   |
-| Was the migration completed?                        | `db.namespace.find().forEach(printjson)`                                                       |
+| Which storage schema is installed?                  | `db.namespace.findOne({_id: "schema"})`                                                        |
+| Was the migration completed?                        | `db.namespace.findOne({_id: "schema_version"})`                                                |
 
 A revision with `is_deleted: true` is outside the retention window: it stays on disk, but no route serves it. [Storage model](../explanation/storage-model.md) explains each collection.
 

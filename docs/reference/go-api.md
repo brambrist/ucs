@@ -2,6 +2,10 @@
 
 UCS is a Go module, `github.com/brambrist/ucs`, and the read side of the module is small: a `Reader` resolves a `Selector` into a `Snapshot`. Every reader, embedded in a service or talking HTTP to a server, implements that one method. This page is the map; the documentation of each symbol lives next to the code, and the examples at the end are the ones `go test` runs.
 
+## Upstream TLS options
+
+`remote.New` verifies certificates. For self-signed test endpoints, `remote.NewWithOptions` accepts `remote.Options{SkipTLSVerify: true}` and logs a warning. The option applies only to the new client.
+
 ## Read the documentation
 
 - [The module on pkg.go.dev](https://pkg.go.dev/github.com/brambrist/ucs) renders every package, type and method with its doc comment and its examples. The page appears there once the module is published; until then, the next bullet gives the same text from a checkout.

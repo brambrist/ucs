@@ -116,16 +116,13 @@ build: $(BINARIES) ## Compile every cmd/<name> into $(BIN_DIR)
 $(BIN_DIR):
 	@mkdir -p $(BIN_DIR)
 
-# One explicit phony rule per command (make skips implicit-rule search for
-# phony targets), so every release build relinks. The Go build cache keeps
-# that cheap, and VERSION / COMMIT / BUILD_DATE are not files make can track.
-define binary_rule
-.PHONY: $(1)
-$(1): $(BIN_DIR)
-	@echo "==> building $(notdir $(1))"
-	@$(GO) build $(GOFLAGS) $(BUILD_FLAGS) -ldflags '$(LDFLAGS)' -o $(1) ./cmd/$(notdir $(1))
-endef
-$(foreach binary,$(BINARIES),$(eval $(call binary_rule,$(binary))))
+# Track inputs rather than the bin directory, whose mtime changes on relink.
+GO_SOURCES := $(shell find . \
+ -type d \( -name .git -o -name bin -o -name tmp -o -name .tmp -o -name temp -o -name .cache -o -name .venv -o -name node_modules -o -path ./tools/strata \) -prune -o \
+ -type f -name '*.go' -print)
+$(BINARIES): $(BIN_DIR)/%: $(GO_SOURCES) go.mod go.sum Makefile | $(BIN_DIR)
+	@echo "==> building $*"
+	@$(GO) build $(GOFLAGS) $(BUILD_FLAGS) -ldflags '$(LDFLAGS)' -o $@ ./cmd/$*
 
 .PHONY: debug
 debug: ## Build Delve-ready command binaries in $(DEBUG_DIR)

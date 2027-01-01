@@ -1,7 +1,8 @@
 # ucsctl
 
-`ucsctl` is the command-line client of the UCS administration API. It publishes and downloads the source of an application, and backs up or restores a whole namespace. Four commands:
+`ucsctl` connects to MongoDB for schema commands and to the UCS administration API for source and archive commands. It publishes and downloads the source of an application, and backs up or restores a whole namespace. Five commands:
 
+- `ucsctl schema apply|check [--database NAME]` connects directly to MongoDB with `UCS_SCHEMA_MONGO_URI`.
 - `ucsctl upload FILE (--create | --if-match '"r12"')`
 - `ucsctl download APP [--revision N] [--out FILE]`
 - `ucsctl backup [--out FILE]`
@@ -9,10 +10,13 @@
 
 The commands are implemented in [`internal/cli`](../../internal/cli); [`main.go`](main.go) only sets up signals and the exit code. Build it from the repository root with `make build`, which writes `bin/ucsctl`.
 
+For command settings, use `--config PATH` or a local `.ucsctl.yaml`. Set `admin-url` in YAML or use `UCS_ADMIN_URL` for HTTP operations. Keep tokens and MongoDB URIs in the environment. See [configuration](../../docs/reference/configuration.md).
+
 ## Help and version
 
 ```sh
 bin/ucsctl --help
+bin/ucsctl schema --help
 bin/ucsctl upload --help
 bin/ucsctl download --help
 bin/ucsctl backup --help
@@ -24,7 +28,7 @@ bin/ucsctl --version
 
 ## Output
 
-Data goes to stdout and diagnostics to stderr, so a download can be piped. The diagnostics are plain text, one line per result or failure, prefixed with `ucsctl:`. An upload reports its result on stderr:
+Data goes to stdout and diagnostics to stderr, so a download can be piped. The startup banner and warnings are plain text. The result or failure line starts with `ucsctl:`. An upload reports its result on stderr after the startup banner:
 
 ```console
 $ bin/ucsctl upload testdata/checkout.yaml --create

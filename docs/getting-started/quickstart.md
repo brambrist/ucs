@@ -30,7 +30,7 @@ $ make build
 ==> building ucsd
 ```
 
-`make build` compiles `bin/ucsd`, the server and the agent, and `bin/ucsctl`, the command-line client. It stamps both with the current commit, which `--version` prints:
+`make build` compiles `bin/ucsd`, the server and the agent, and `bin/ucsctl`, the command-line client. It stamps both with the commit at the time of the last rebuild. Repeated builds skip current binaries. Inspect the stamp with `--version`:
 
 ```console
 $ bin/ucsd --version
@@ -41,10 +41,12 @@ Your line shows your commit and build time. A tree with uncommitted changes adds
 
 ## Start the server
 
-The server takes its credentials from the environment and everything else from flags. In the first terminal, run:
+The server takes its credentials from the environment. Prepare the database before starting the server. The disposable fixture uses one URI for both roles. In the first terminal, run:
 
 ```sh
 export UCS_MONGO_URI='mongodb://127.0.0.1:27018/?replicaSet=ucs-test'
+UCS_SCHEMA_MONGO_URI="$UCS_MONGO_URI" bin/ucsctl schema apply
+UCS_SCHEMA_MONGO_URI="$UCS_MONGO_URI" bin/ucsctl schema check
 export UCS_READ_ALL_TOKEN='dev-read-token'
 export UCS_ADMIN_TOKEN='dev-admin-token'
 bin/ucsd server --admin-application checkout --admin-actor operator
@@ -58,7 +60,7 @@ bin/ucsd server --admin-application checkout --admin-actor operator
 | `--admin-application checkout` | Lets that credential administer the `checkout` application only.           |
 | `--admin-actor operator`       | The name recorded as the author of every revision `ucsctl` publishes.      |
 
-The server validates these settings before it contacts MongoDB, warms its cache from the database, and then logs one line:
+The server validates these settings before it contacts MongoDB, checks the schema, and warms its cache. After the startup settings, look for the listener message:
 
 ```json
 {"time":"2026-12-29T13:37:20.090457+03:00","level":"INFO","msg":"UCS listener started","component":"ucsd","address":"127.0.0.1:8080"}

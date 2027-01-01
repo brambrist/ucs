@@ -2,7 +2,20 @@
 
 `ucsd storage` maintains the MongoDB database outside the request path. Its `migrate` command converts revisions that an earlier UCS format stored, and its `delete-scope` command retires a zone or host that no application uses any more. This guide shows when to run each one and what to check afterwards.
 
-Both commands need `UCS_MONGO_URI` and take `--database`, which defaults to `ucs`. Both create the collections and indexes they need before they start, so the MongoDB user must be allowed to create them.
+All storage commands take `--database`, which defaults to `ucs`. Use `UCS_SCHEMA_MONGO_URI` for schema operations and `UCS_MONGO_URI` for data access. Migration uses both. Scope deletion checks the schema using the data connection.
+
+## Prepare a database
+
+Before a first start or upgrade, run these commands with the schema administrator's URI in the environment:
+
+```sh
+bin/ucsctl schema apply --database ucs
+bin/ucsctl schema check --database ucs
+```
+
+The same operations are available through `ucsd storage schema apply` and `ucsd storage schema check`. Apply creates the five collections and unique indexes before writing `{ _id: "schema", version: 2 }` to `namespace`. Repeating it preserves data. A fresh database can serve requests after setup. Run the legacy migration only when converting older revisions.
+
+For a deployment with separate accounts, grant collection and index creation and marker writes to the schema administrator. The data account needs reads, writes, and change streams on the UCS database. Keep both URIs pointed at the same replica set. The example below uses one URI only for the disposable fixture.
 
 ## Know the two formats
 
@@ -23,7 +36,7 @@ Upgrade in this order:
 
 1. Stop the old servers and readers.
 2. Deploy the new binaries.
-3. Run `migrate` against each database.
+3. Apply and check the schema on each database. Run `migrate` for databases with legacy revisions.
 4. Start the servers.
 
 A new binary reads both formats, but an old binary can't read the new one. Running the migration before every reader is upgraded serves old readers documents they can't parse.
@@ -32,6 +45,7 @@ A new binary reads both formats, but an old binary can't read the new one. Runni
 
 ```sh
 export UCS_MONGO_URI='mongodb://127.0.0.1:27018/?replicaSet=ucs-test'
+export UCS_SCHEMA_MONGO_URI="$UCS_MONGO_URI"
 bin/ucsd storage --database ucs migrate
 ```
 
@@ -39,7 +53,7 @@ bin/ucsd storage --database ucs migrate
 {"time":"2026-12-29T13:41:52.282573+03:00","level":"INFO","msg":"MongoDB revision migration complete","component":"ucsd","revisions":0}
 ```
 
-The command converts every legacy revision in place and reports how many it converted. `0` means that nothing was left to do, which is the case for a database that the current version created.
+The command applies the schema first, converts legacy revisions in place, and reports how many it converted. `0` means that nothing was left to do, which is the case for a database that the current version created.
 
 Each revision is converted in its own transaction, with a budget of 30 seconds: the document changes together with its fragments, and with the head when the revision is the current one. Revision numbers don't change.
 
@@ -51,15 +65,16 @@ migration stopped after 3 revisions: migrate legacy revision 507f...: ...
 
 ## Check the marker
 
-A run that reaches its end upserts the marker. Read it with `mongosh`:
+A run that reaches its end upserts the migration marker. Read the three records by ID with `mongosh`:
 
 ```console
 $ mongosh --quiet "$UCS_MONGO_URI" \
-    --eval 'db.getSiblingDB("ucs").namespace.find().toArray().forEach(printjson)'
+    --eval 'db.getSiblingDB("ucs").namespace.find().sort({_id: 1}).forEach(printjson)'
 {
   _id: 'application-publication',
   generation: 7
 }
+{ _id: 'schema', version: 2 }
 {
   _id: 'schema_version',
   completed_at: ISODate('2026-12-29T10:41:52.276Z'),
@@ -68,7 +83,7 @@ $ mongosh --quiet "$UCS_MONGO_URI" \
 }
 ```
 
-The first document is the publication lock, which [Storage model](../explanation/storage-model.md) explains. In the marker, `skipped` is the number of legacy revisions that stayed unconverted. `0` is what you want. A repeated run leaves the marker unchanged, unless the number of skipped revisions changed.
+The publication lock tracks writes. A database with no publications may have no lock yet. The `schema` document records setup. In the `schema_version` document, `skipped` is the number of legacy revisions that stayed unconverted. `0` is what you want. A repeated run leaves the marker unchanged, unless the number of skipped revisions changed.
 
 ## Know what a scope is
 
