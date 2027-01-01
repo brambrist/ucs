@@ -23,7 +23,7 @@ Two more variables belong to the test suite, not to the binaries: `UCS_TEST_MONG
 
 Commands look for `--config PATH`, then `./.<name>`, then `~/.config/<name>`. The server and storage use `ucsd.yaml`, the agent uses `ucs-agent.yaml`, and the CLI uses `ucsctl.yaml`. The repository includes templates in `deploy/` with the suffix `.example`.
 
-The file contains one flat mapping of flag names without the leading dashes. A command-line flag overrides YAML, including an explicit `=false`. A missing value uses the built-in default. The startup log records the selected path or that defaults are in use. An unreadable explicit path, a duplicate or unknown key, and a file over 1 MiB each fail startup. Put tokens and authenticated MongoDB URIs in the environment. The loader rejects those keys in YAML.
+The file contains one flat mapping of flag names without the leading dashes. A command-line flag overrides YAML, including an explicit `=false`. An omitted key uses the built-in default unless the command has an environment fallback. Each key takes a scalar value. Empty YAML values, lists, and nested mappings fail validation. The startup log records the selected path or that defaults are in use. An unreadable explicit path, a duplicate or unknown key, and a file over 1 MiB each fail startup. Put tokens and authenticated MongoDB URIs in the environment. The loader rejects those keys in YAML. An explicit `--config` needs a nonempty path.
 
 ```yaml
 database: ucs
@@ -32,11 +32,13 @@ retention: 20
 storage-setup: false
 ```
 
+Before upgrading, move credentials from old YAML files into the environment. The server and storage commands can share a file. Storage operations use just the MongoDB settings. HTTP and schema commands can share `ucsctl.yaml`.
+
 The server and storage commands accept `--mongo-min-pool-size` and `--mongo-max-pool-size`, with defaults of 0 and 100. Schema commands accept these settings too. A maximum of 0 leaves the pool unbounded. Otherwise the minimum must be at most the maximum. HTTP commands of `ucsctl` accept `--admin-url` and use `UCS_ADMIN_URL` as a fallback.
 
 ## TLS in test environments
 
-Certificate verification is on by default. For a test with a self-signed certificate, use `--upstream-tls-skip-verify` for the agent, `--admin-tls-skip-verify` for the CLI or `--mongo-tls-skip-verify` for the database connection. The MongoDB option enables TLS. Each option logs a warning and affects only its own client.
+Certificate verification is on by default. For a test with a self-signed certificate, use `--upstream-tls-skip-verify` for the agent, `--admin-tls-skip-verify` for the CLI or `--mongo-tls-skip-verify` for the database connection. The MongoDB option enables TLS. A URI that disables verification requires the explicit MongoDB flag. Each option logs a warning and affects only its own client.
 
 ## Help and version
 
@@ -61,7 +63,7 @@ $ ucsctl --version
 ucsctl 9d75910 (commit 9d75910, built 2026-12-29T10:35:51Z)
 ```
 
-The version is `git describe --tags --always --dirty` at build time, and the commit and the build time are stamped by `make build`. A binary built with `go run` or `go build` reports `dev`, `unknown`, and `unknown`. A tree with uncommitted changes adds `-dirty` to the version.
+The version is `git describe --tags --always --dirty` at build time, and the commit and the build time are stamped by `make build`. A binary built with `go run` or `go build` reports `dev`, `unknown`, and `unknown`. A tree with uncommitted changes adds `-dirty` to the version. The stamp reflects the last rebuild. To refresh it after a metadata-only change, use `make -B build`.
 
 ## ucsd server
 
@@ -114,7 +116,7 @@ Usage of ucsd agent:
 | `--read-attempt-timeout` | `duration` | `600ms`          | As for `ucsd server`.                                                                          |
 | `--read-max-attempts`    | `int`      | `3`              | As for `ucsd server`.                                                                          |
 
-Exactly one of `--listen` and `--output` selects the mode, and the four selector flags belong to file mode only. The agent takes its credential from `UCS_READ_TOKEN`.
+Use `--output` for file mode. With neither flag the agent listens on `127.0.0.1:8080`. Supplying both flags is an error. The four selector flags belong to file mode only. The agent takes its credential from `UCS_READ_TOKEN`.
 
 ## ucsd storage
 
@@ -207,12 +209,13 @@ None of these has a flag. Each is a constant in the code, listed here so that yo
 | Administration write request              | 1 min                                                       | `internal/admin`                         |
 | One publication, read, or history listing | 5 s                                                         | `internal/server`, `publishTimeout`      |
 | Commit retry of an unknown outcome        | 20 ms, doubling, at most 500 ms                             | `internal/store/driver`                  |
-| Storage setup at startup                  | 10 s                                                        | `internal/server`                        |
+| Storage schema setup or check             | 10 s                                                        | `internal/server`                        |
 | Shutdown and client disconnect            | 5 s each                                                    | `internal/server`                        |
 | Legacy migration, one revision            | 30 s                                                        | `internal/store/driver`                  |
 | `delete-scope`                            | 5 s                                                         | `internal/server`                        |
 | `ucsctl` request, source operations       | 15 s                                                        | `internal/cli`                           |
 | `ucsctl` request, archive operations      | 1 min                                                       | `internal/cli`                           |
+| Startup YAML file                         | 1 MiB                                                       | `internal/appconfig`                     |
 | One source document                       | 16 MiB                                                      | `source.MaxSourceBytes`                  |
 | One stored BSON document                  | 16 MiB                                                      | `internal/store/driver`                  |
 | One namespace archive                     | 64 MiB                                                      | `store.MaxArchiveBytes`                  |
@@ -225,4 +228,6 @@ None of these has a flag. Each is a constant in the code, listed here so that yo
 
 `ucsd` logs JSON lines on stderr with `log/slog`. Every line has `time`, `level`, `msg`, and `component`, which is `ucsd`. The minimum level is `INFO`, and nothing changes it: there's no flag and no variable.
 
-`ucsctl` doesn't log. It writes one plain-text line per result or failure to stderr, prefixed with `ucsctl:`.
+The `UCS startup` event shows the mode, version, commit, build date, and options. Each option records its value and source. The sources are `linearg`, `conf file`, `env`, and `default`. The banner masks credentials, MongoDB URIs, and HTTP endpoints. Check the `config` option for the selected file or the message `absent, using defaults`.
+
+`ucsctl` writes its startup event and warnings as plain text to stderr. Its results and failures use the `ucsctl:` prefix. Help, versions, YAML downloads, and archive data go to stdout.

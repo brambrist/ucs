@@ -49,6 +49,8 @@ Use explicit metadata fields at each call site. Exclude configuration values, YA
 > **Current implementation (2026-12-29):** `ucsd` logs JSON to stderr through `log/slog` with `component` set to `ucsd`. The minimum level is fixed at `LevelInfo` in `cmd/ucsd/main.go`; a configurable level is planned. Embedded readers take `Options.Logger` and stay quiet when it's nil. The events logged are the listener start, the three subscription transitions, the agent's sync events, the completion of a migration, and `ucsd stopped` for every terminal failure. A clean shutdown logs nothing, the server logs no publication, and reads carry no request ID. No metrics count reads or cache hits.
 >
 > **Current implementation (2026-12-29):** Configuration values never reach a log line, and a token is redacted: the remote reader replaces it with `[redacted]` in any error excerpt (`remote/reader.go`). The admin and archive routes log nothing beyond the status their response carries, because the server leaves their `Logger` option unset. No automated test asserts the absence of test values and credentials across the three commands: A10 in [acceptance.md](acceptance.md) is partly automated.
+>
+> **Current implementation (2027-01-01):** Commands now report startup settings and their sources. The banner masks credentials and connection URLs. `ucsd` writes JSON and `ucsctl` writes plain text. Test-only TLS overrides and the schema override emit warnings. See [configuration](../../docs/reference/configuration.md#log-output).
 
 ## Timeouts, retries and cluster failover
 

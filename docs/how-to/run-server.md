@@ -34,6 +34,8 @@ The server logs one JSON line per event on stderr. After the startup settings, t
 
 For explicit setup at startup, set `UCS_SCHEMA_MONGO_URI` and pass `--storage-setup` with a validated admin, backup, or restore token. The server closes that connection after setup and checks the version through `UCS_MONGO_URI`.
 
+For a YAML-based launch, copy `deploy/ucsd.yaml.example` to `.ucsd.yaml` or name the file with `--config PATH`. Use the same environment variables for credentials. For example, `bin/ucsd server --config server.yaml --storage-setup=false` skips setup even if the file enables it.
+
 ## What happens at startup
 
 The server runs five steps in a fixed order, and each one can end the process with exit code 1:
@@ -143,6 +145,9 @@ Every startup failure prints one `ERROR` line on stderr and exits with code 1. T
 
 | `error` in the log line                                            | Cause                                                                                                  |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| `check MongoDB schema: MongoDB schema missing`                     | Run `ucsctl schema apply` on this database with `UCS_SCHEMA_MONGO_URI`.                                |
+| `check MongoDB schema: MongoDB schema version mismatch`            | Compare the stored and required versions. Use `--force-schema-override` only for an intentional test.  |
+| `set UCS_SCHEMA_MONGO_URI for --storage-setup`                     | Explicit startup setup requires the schema administrator URI.                                          |
 | `set UCS_MONGO_URI and specify a database`                         | `UCS_MONGO_URI` is empty.                                                                              |
 | `set UCS_READ_ALL_TOKEN for all selectors or UCS_READ_TOKEN ...`   | No read credential is set.                                                                             |
 | `UCS_READ_ALL_TOKEN cannot be combined with UCS_READ_TOKEN or ...` | Both read credentials are set, or the all-selector token comes with a selector flag.                   |

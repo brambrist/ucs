@@ -51,6 +51,15 @@ docker push ghcr.io/brambrist/ucs:1.2.3
 
 The entrypoint is `ucsd`, and `ucsd` needs a subcommand: `server`, `agent` or `storage`. Without one it prints its usage and exits, so pass the subcommand after the image name.
 
+Before starting the server, export `UCS_SCHEMA_MONGO_URI` in the operator's shell and run the schema commands against the target database:
+
+```sh
+docker run --rm --entrypoint ucsctl --env UCS_SCHEMA_MONGO_URI ucs:local schema apply --database ucs
+docker run --rm --entrypoint ucsctl --env UCS_SCHEMA_MONGO_URI ucs:local schema check --database ucs
+```
+
+The server uses the data account in `UCS_MONGO_URI`. To load non-secret YAML settings, mount the file read-only and pass `--config` with its container path.
+
 The server refuses to listen outside a numeric loopback address without TLS, and it listens on `127.0.0.1:8080` by default. The loopback of a container is not reachable through a published port, so listen on `0.0.0.0:8080` and mount a certificate and a key. `EXPOSE 8080` documents that port.
 
 ```sh
@@ -63,7 +72,7 @@ docker run --rm --publish 8080:8080 \
     --tls-cert /etc/ucs/tls/tls.crt --tls-key /etc/ucs/tls/tls.key
 ```
 
-Credentials come from the environment. `--env UCS_READ_ALL_TOKEN` passes the variable through from the calling shell. The [repository README](../README.md) covers `UCS_READ_TOKEN`, the administration tokens and the MongoDB replica set, and [cmd/ucsd](../cmd/ucsd/README.md) lists every flag.
+Credentials come from the environment. `--env UCS_READ_ALL_TOKEN` passes the variable through from the calling shell. The [repository README](../README.md) covers `UCS_READ_TOKEN`, the administration tokens and the MongoDB replica set, and the [command reference](../docs/reference/cli/ucsd.md) lists every flag.
 
 The `agent` listener accepts a numeric loopback address only. In HTTP mode, run the agent in the network namespace of the application it serves (`--network container:<name>`). In file mode, mount a volume at the output directory that `nonroot` can write: the agent creates the output file and a `<output>.lock` file next to it.
 

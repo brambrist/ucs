@@ -10,13 +10,15 @@ Backup and restore each have their own credential, and a route exists only when 
 
 ```sh
 export UCS_MONGO_URI='mongodb://127.0.0.1:27018/?replicaSet=ucs-test'
+export UCS_SCHEMA_MONGO_URI="$UCS_MONGO_URI"
+bin/ucsctl schema apply --database ucs
 export UCS_READ_ALL_TOKEN="$(openssl rand -hex 32)"
 export UCS_BACKUP_TOKEN="$(openssl rand -hex 32)"
 export UCS_RESTORE_TOKEN="$(openssl rand -hex 32)"
 bin/ucsd server
 ```
 
-Keep the two values apart. A backup operator can't restore, and a restore operator can't read the backups, which makes sense when the two jobs belong to different people.
+The disposable replica set uses one URI for both roles. Use distinct accounts for deployment. Keep the two token values apart. A backup operator can't restore, and a restore operator can't read the backups, which makes sense when the two jobs belong to different people.
 
 ## Take a backup
 

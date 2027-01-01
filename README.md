@@ -44,7 +44,7 @@ export UCS_ADMIN_TOKEN='dev-admin-token'
 bin/ucsd server --admin-application checkout --admin-actor operator
 ```
 
-The local fixture uses one URI. In deployment, give the schema administrator a separate `UCS_SCHEMA_MONGO_URI`. Apply the schema before starting the server on each database. Keep tokens and authenticated URIs in the environment. See [configuration](docs/reference/configuration.md) for YAML discovery and test-only TLS flags.
+The local fixture uses one URI for both roles. In deployment, give the schema administrator a separate `UCS_SCHEMA_MONGO_URI`. Apply the schema before starting the server on each database. Keep tokens and authenticated URIs in the environment. See [configuration](docs/reference/configuration.md) for YAML discovery and test-only TLS flags.
 
 In a second terminal, publish the example application and read it:
 
@@ -58,7 +58,7 @@ curl --fail --silent --show-error \
   'http://127.0.0.1:8080/v1/config/checkout?zone=dc1&host=worker-01'
 ```
 
-The upload prints `ucsctl: uploaded checkout at "r1"`, and the read returns the `worker-01` document from the table above. The [Quickstart tutorial](docs/getting-started/quickstart.md) walks through the same path with every output explained, then publishes a second revision. The two token values are examples for a loopback listener; see [Run the read server](docs/how-to/run-server.md) for real credentials and TLS.
+After the startup banner, the upload prints `ucsctl: uploaded checkout at "r1"`, and the read returns the `worker-01` document from the table above. The [Quickstart tutorial](docs/getting-started/quickstart.md) walks through the same path with every output explained, then publishes a second revision. The two token values are examples for a loopback listener; see [Run the read server](docs/how-to/run-server.md) for real credentials and TLS.
 
 ## Read from Go
 
@@ -102,6 +102,8 @@ make check
 ```
 
 `make check` is the local gate that CI runs: formatting (`gofumpt` and `goimports`), `go vet`, `golangci-lint` (with the `wsl` whitespace linter), and the unit suite with the race detector. The unit suite needs no MongoDB. The linters and formatters are tool dependencies of `go.mod`, so nothing needs a separate install.
+
+Release builds track Go files, `go.mod`, `go.sum`, and the Makefile. A second `make build` skips current binaries. The version stamp reflects the last rebuild. Use `make -B build` to refresh it when only metadata changes.
 
 The integration tests run against a disposable single-member replica set. Start it, run the suite, and stop it:
 

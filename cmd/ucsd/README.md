@@ -10,6 +10,8 @@ The commands are implemented in [`internal/server`](../../internal/server); [`ma
 
 Before server startup, run `ucsd storage schema apply` with `UCS_SCHEMA_MONGO_URI`. The server uses `UCS_MONGO_URI` to check the version and access data. Use `--config PATH` for non-secret settings. See [configuration](../../docs/reference/configuration.md).
 
+The server and agent read `.ucsd.yaml` and `.ucs-agent.yaml` respectively. For test endpoints, `--mongo-tls-skip-verify` and `--upstream-tls-skip-verify` disable verification for their respective clients and log a warning.
+
 ## Help and version
 
 ```sh

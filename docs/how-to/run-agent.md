@@ -11,7 +11,7 @@ The commands run from the repository root after `make build`. The agent needs a 
 | File     | `--output FILE`      | A YAML file that the agent replaces atomically.    | Flags at startup.            |
 | Loopback | `--listen ADDRESS`   | An HTTP endpoint on the host's loopback interface. | Each request's query string. |
 
-Exactly one of the two flags selects the mode; with both or with neither, the agent answers `choose loopback or file mode`.
+Use `--output` for file mode. With neither flag the agent defaults to loopback mode on `127.0.0.1:8080`. With both flags the agent answers `choose loopback or file mode`.
 
 ## Run in file mode
 
@@ -26,6 +26,8 @@ bin/ucsd agent --upstream https://ucs.dc1.example \
 ```
 
 Use the same token value the server was started with, as `UCS_READ_ALL_TOKEN` or as its scoped `UCS_READ_TOKEN`. The upstream must be an `https` URL, or `http` on a numeric loopback address such as `http://127.0.0.1:8080`.
+
+To use YAML, copy `deploy/ucs-agent.yaml.example`, set the upstream, selector and output path, and run `bin/ucsd agent --config agent.yaml` with `UCS_READ_TOKEN` set. For an isolated test with a self-signed upstream, `--upstream-tls-skip-verify` disables certificate verification and logs a warning.
 
 The output directory must exist before the agent starts. The agent doesn't create it, and a missing directory ends the process with exit code 1:
 
