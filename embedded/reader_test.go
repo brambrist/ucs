@@ -34,7 +34,7 @@ func TestLive(t *testing.T) {
 	db := client.Database(name)
 	defer db.Drop(ctx)
 	a := driver.New(db)
-	if err := a.Setup(ctx); err != nil {
+	if err := a.ApplySchema(ctx); err != nil {
 		t.Fatal(err)
 	}
 	repo, err := store.NewRepository(a, 3, 5*time.Second)

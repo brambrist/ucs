@@ -1,5 +1,18 @@
 # ucsd
 
+Use `--config PATH` or copy the [server](../../deploy/ucsd.yaml.example) or
+[agent](../../deploy/ucs-agent.yaml.example) template to `./.ucsd.yaml` or
+`./.ucs-agent.yaml`. The next search location is `~/.config/` with the same
+name without the leading dot. Explicit flags override YAML, including
+`--storage-setup=false`. Supply tokens and MongoDB URIs via the environment.
+The server and agent read the file again on SIGHUP. Storage commands
+use the database and MongoDB settings from the same file.
+
+Test environments can set `--upstream-tls-skip-verify` for the agent or
+`--mongo-tls-skip-verify` for MongoDB. Both default to false and produce a
+warning when enabled. The MongoDB switch enables TLS with server certificate
+verification disabled. The listener still uses its own certificate settings.
+
 Run the read service with a MongoDB replica set containing the UCS collections.
 For a single listener that serves every selector in its database, set
 `UCS_MONGO_URI` and `UCS_READ_ALL_TOKEN` through the process environment.
@@ -142,6 +155,15 @@ replace a complete sequence. Full-source operators can read all three
 exports. Scoped operators can write only changes covered by their grants.
 
 ## MongoDB storage and migration
+
+Use `UCS_SCHEMA_MONGO_URI` for schema commands and explicit startup setup.
+Use `UCS_MONGO_URI` for data access and change streams. Migration uses both.
+Before first startup or upgrade, run `bin/ucsd storage schema apply --database ucs`
+and `bin/ucsd storage schema check --database ucs`. The server checks the
+version before warmup. For a missing or mismatched version,
+`--force-schema-override` starts with a warning. Database and decoding errors
+still stop startup. Explicit `--storage-setup` applies the schema before
+checking it and requires an admin, backup or restore token.
 
 UCS stores scope identities in `config_scopes` and current BSON fragments in
 `config_fragments`. Each fragment is keyed by application, scope, and branch.

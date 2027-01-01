@@ -1,5 +1,20 @@
 # ucsctl
 
+Prepare a new or existing MongoDB database with `bin/ucsctl schema apply --database ucs`.
+Run `bin/ucsctl schema check --database ucs` to verify its storage version.
+These commands connect directly to MongoDB using `UCS_SCHEMA_MONGO_URI`.
+
+Use `--config PATH`, `./.ucsctl.yaml` or `~/.config/ucsctl.yaml` in that
+order. [Example](../../deploy/ucsctl.yaml.example). Flags override the file.
+For HTTP commands, `--admin-url` or `admin-url` in YAML overrides
+`UCS_ADMIN_URL`. Schema operations accept the same file and use its database and pool
+settings. Supply tokens and the schema URI through the environment.
+
+For testing only, `--admin-tls-skip-verify` skips administrative HTTPS
+certificate verification. `--mongo-tls-skip-verify` enables MongoDB TLS
+with verification skipped for schema commands. Both default to false and
+emit a warning when enabled.
+
 Build from the repository root with `make bin/ucsctl`. Set `UCS_ADMIN_URL`
 to the UCS server base URL and `UCS_ADMIN_TOKEN` to a full-source operator
 credential. The client accepts HTTPS and numeric loopback HTTP.

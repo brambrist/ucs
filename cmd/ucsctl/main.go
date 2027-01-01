@@ -20,18 +20,25 @@ import (
 	"syscall"
 	"time"
 
+	"feanor/ucs/internal/appconfig"
+	"feanor/ucs/internal/buildinfo"
+	"feanor/ucs/internal/httpclient"
 	"feanor/ucs/internal/logging"
+	"feanor/ucs/internal/storagecli"
 	"feanor/ucs/source"
 )
 
 const usage = `Usage:
+  ucsctl --version
+  ucsctl schema apply|check [--database NAME]
   ucsctl upload FILE (--create | --if-match '"r12"')
   ucsctl download APP [--revision N] [--out FILE]
   ucsctl backup [--out FILE]
   ucsctl restore --from FILE
 
-Set UCS_ADMIN_URL and the operation credential: UCS_ADMIN_TOKEN,
-UCS_BACKUP_TOKEN, or UCS_RESTORE_TOKEN.
+Schema commands use UCS_SCHEMA_MONGO_URI. HTTP commands use --admin-url
+or UCS_ADMIN_URL and the operation credential (UCS_ADMIN_TOKEN,
+UCS_BACKUP_TOKEN, or UCS_RESTORE_TOKEN). Commands accept --config FILE.
 Download writes YAML to stdout unless --out selects a file.
 `
 
@@ -46,6 +53,9 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, stdout io.Writer, logger *slog.Logger) error {
+	if len(args) == 1 && (args[0] == "--version" || args[0] == "-version") {
+		return buildinfo.Print(stdout, "ucsctl")
+	}
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		_, err := io.WriteString(stdout, usage)
 		return err
@@ -55,9 +65,17 @@ func run(ctx context.Context, args []string, stdout io.Writer, logger *slog.Logg
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	switch args[0] {
-	case "backup", "restore":
+	if args[0] == "backup" || args[0] == "restore" {
 		return runArchive(ctx, args[0], args[1:], stdout, logger)
+	}
+	config := registerAdminFlags(flags)
+	switch args[0] {
+	case "schema":
+		err := storagecli.Run(ctx, args[1:], logger, false, flags)
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
 	case "upload":
 		create := flags.Bool("create", false, "create a missing application")
 		match := flags.String("if-match", "", "expected source revision ETag")
@@ -66,6 +84,10 @@ func run(ctx context.Context, args []string, stdout io.Writer, logger *slog.Logg
 			_, err = io.WriteString(stdout, usage)
 			return err
 		}
+		if err != nil {
+			return err
+		}
+		settings, err := appconfig.Resolve(flags, *config, "ucsctl.yaml", "UCS_ADMIN_URL", "UCS_ADMIN_TOKEN")
 		if err != nil {
 			return err
 		}
@@ -83,10 +105,13 @@ func run(ctx context.Context, args []string, stdout io.Writer, logger *slog.Logg
 		if err != nil || !validApplication(src.Application()) {
 			return errors.New("upload requires valid UCS source YAML")
 		}
-		client, err := newAdminClient("UCS_ADMIN_TOKEN", 15*time.Second)
+		client, err := newAdminClient(settings, "UCS_ADMIN_TOKEN", 15*time.Second, logger)
 		if err != nil {
 			return err
 		}
+		startupOptions := settings.Options()
+		startupOptions["file"] = appconfig.Option{Value: path, Source: "linearg"}
+		startupOptions.Log(logger, "upload")
 		target := client.base.JoinPath("admin", "v1", "applications")
 		method, header, value, status := http.MethodPost, "If-None-Match", "*", http.StatusCreated
 		if !*create {
@@ -118,16 +143,23 @@ func run(ctx context.Context, args []string, stdout io.Writer, logger *slog.Logg
 		if err != nil {
 			return err
 		}
+		settings, err := appconfig.Resolve(flags, *config, "ucsctl.yaml", "UCS_ADMIN_URL", "UCS_ADMIN_TOKEN")
+		if err != nil {
+			return err
+		}
 		if !validApplication(application) || *output == "" {
 			return errors.New("download requires a valid application and output")
 		}
 		if *revision < 0 || (*revision == 0 && flagProvided(flags, "revision")) {
 			return errors.New("--revision must be positive")
 		}
-		client, err := newAdminClient("UCS_ADMIN_TOKEN", 15*time.Second)
+		client, err := newAdminClient(settings, "UCS_ADMIN_TOKEN", 15*time.Second, logger)
 		if err != nil {
 			return err
 		}
+		startupOptions := settings.Options()
+		startupOptions["application"] = appconfig.Option{Value: application, Source: "linearg"}
+		startupOptions.Log(logger, "download")
 		target := client.base.JoinPath("admin", "v1", "applications", url.PathEscape(application))
 		if *revision > 0 {
 			target = target.JoinPath("versions", strconv.FormatInt(*revision, 10))
@@ -217,23 +249,36 @@ type adminClient struct {
 	http  *http.Client
 }
 
-func newAdminClient(tokenEnv string, timeout time.Duration) (*adminClient, error) {
-	base, err := url.Parse(os.Getenv("UCS_ADMIN_URL"))
+func registerAdminFlags(flags *flag.FlagSet) *string {
+	flags.Bool("admin-tls-skip-verify", false, "skip administrative HTTPS certificate verification for tests")
+	flags.String("admin-url", "", "administrative HTTPS endpoint (default UCS_ADMIN_URL)")
+	return appconfig.ConfigFlag(flags)
+}
+
+func newAdminClient(settings *appconfig.Settings, tokenEnv string, timeout time.Duration, logger *slog.Logger) (*adminClient, error) {
+	address := settings.Value("admin-url")
+	if address == "" {
+		address = settings.Env("UCS_ADMIN_URL")
+	}
+	base, err := url.Parse(address)
 	if err != nil || base.Hostname() == "" || base.User != nil || base.ForceQuery ||
 		base.RawQuery != "" || base.Fragment != "" ||
 		(base.Scheme != "https" && !(base.Scheme == "http" && net.ParseIP(base.Hostname()).IsLoopback())) {
 		return nil, errors.New("UCS_ADMIN_URL must be an HTTPS or numeric loopback HTTP URL")
 	}
-	token := os.Getenv(tokenEnv)
+	token := settings.Env(tokenEnv)
 	if token == "" || strings.ContainsAny(token, " \t\r\n") {
 		return nil, fmt.Errorf("set %s to the operator bearer credential", tokenEnv)
 	}
-	return &adminClient{base: base, token: token, http: &http.Client{
-		Timeout: timeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}}, nil
+	skipTLS := settings.Value("admin-tls-skip-verify") == "true"
+	client, err := httpclient.New(timeout, skipTLS)
+	if err != nil {
+		return nil, err
+	}
+	if skipTLS {
+		logger.Warn("administrative HTTPS certificate verification disabled")
+	}
+	return &adminClient{base: base, token: token, http: client}, nil
 }
 
 func (c *adminClient) request(ctx context.Context, method string, target *url.URL, header, value, contentType string, body []byte) (*http.Response, error) {

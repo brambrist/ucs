@@ -1,0 +1,14 @@
+# Startup options
+
+Register non-secret flags with built-in defaults before parsing. Resolve YAML
+only after parsing all arguments, including flags following a CLI operand.
+`flags.Visit` records explicit flags before file values are applied.
+`Settings.Options` reports provenance and masks credentials and endpoints.
+
+`MongoURI` takes a credential-free MongoDB base, a separate credential pair
+and the replica-set name. It escapes user info and retains unrelated query
+options. Supply resulting connection strings via `UCS_MONGO_URI` and
+`UCS_SCHEMA_MONGO_URI`.
+
+Shared files can contain settings for a sibling command. Storage commands
+validate the server or CLI settings in the file and apply the MongoDB options.

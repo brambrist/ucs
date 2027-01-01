@@ -11,6 +11,7 @@ import (
 )
 
 var (
+	ErrSchemaMissing       = errors.New("MongoDB schema missing; run ucsctl schema apply")
 	ErrConflict            = errors.New("revision precondition failed")
 	ErrMissing             = errors.New("configuration or revision does not exist")
 	ErrTombstone           = errors.New("cannot roll back to a tombstone")

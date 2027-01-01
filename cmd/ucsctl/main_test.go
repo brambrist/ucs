@@ -56,7 +56,7 @@ func TestSourceRoundTrip(t *testing.T) {
 		}
 	})
 	adapter := driver.New(db)
-	if err := adapter.Setup(ctx); err != nil {
+	if err := adapter.ApplySchema(ctx); err != nil {
 		t.Fatal(err)
 	}
 	repo, err := store.NewRepository(adapter, 3, 5*time.Second)
@@ -104,7 +104,12 @@ func TestSourceRoundTrip(t *testing.T) {
 			ETag      string
 			Component string
 		}
-		if err := json.Unmarshal(stderr.Bytes(), &diagnostic); err != nil || diagnostic.ETag != etag || diagnostic.Component != "ucsctl" {
+		logs := json.NewDecoder(bytes.NewReader(stderr.Bytes()))
+		var startup struct{ Msg string }
+		if err := logs.Decode(&startup); err != nil || startup.Msg != "UCS startup" {
+			t.Fatalf("missing startup diagnostic: %v", err)
+		}
+		if err := logs.Decode(&diagnostic); err != nil || diagnostic.ETag != etag || diagnostic.Component != "ucsctl" {
 			t.Fatalf("unexpected success diagnostic %q, err %v", stderr.String(), err)
 		}
 		if strings.Contains(stderr.String(), credential) || strings.Contains(stderr.String(), "Settings for outgoing requests") {
@@ -221,3 +226,26 @@ func TestDownloadWriteFailurePreservesDestination(t *testing.T) {
 type failingWriter struct{}
 
 func (failingWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestAdminTLS(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	t.Setenv("UCS_ADMIN_TOKEN", "test-token")
+	config := filepath.Join(t.TempDir(), "ucsctl.yaml")
+	if err := os.WriteFile(config, []byte("admin-url: "+server.URL+"\nadmin-tls-skip-verify: true\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, skip := range []bool{false, true, false} {
+		var logs bytes.Buffer
+		args := []string{"download", "checkout", "--config", config}
+		if !skip {
+			args = append(args, "--admin-tls-skip-verify=false")
+		}
+		err := run(t.Context(), args, io.Discard, logging.New(&logs, "ucsctl", 0))
+		if err == nil || strings.Contains(err.Error(), "HTTP 503") != skip || strings.Contains(logs.String(), "verification disabled") != skip {
+			t.Fatalf("skip=%v, error: %v", skip, err)
+		}
+	}
+}

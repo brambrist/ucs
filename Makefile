@@ -59,7 +59,10 @@ endif
 $(BIN_DIR):
 	@mkdir -p $(BIN_DIR)
 
-$(BIN_DIR)/%: $(BIN_DIR)
+GO_SOURCES := $(shell find . \
+ -type d \( -name .git -o -name bin -o -name tmp -o -name .tmp -o -name temp -o -name .cache -o -path ./tools/strata \) -prune -o \
+ -type f -name '*.go' -print)
+$(BINARIES): $(BIN_DIR)/%: $(GO_SOURCES) go.mod go.sum Makefile | $(BIN_DIR)
 	@echo "==> building $*"
 	@$(GO) build $(GOFLAGS) $(BUILD_FLAGS) -ldflags '$(LDFLAGS)' -o $@ ./cmd/$*
 

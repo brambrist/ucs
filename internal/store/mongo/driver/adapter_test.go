@@ -58,7 +58,7 @@ func TestReplicaSet(t *testing.T) {
 		}
 	})
 	adapter := driver.New(db)
-	if err := adapter.Setup(ctx); err != nil {
+	if err := adapter.ApplySchema(ctx); err != nil {
 		t.Fatal(err)
 	}
 	r, err := store.NewRepository(adapter, 3, 10*time.Second)
@@ -128,6 +128,36 @@ func TestReplicaSet(t *testing.T) {
 	}
 	if current, err := r.Current(ctx, m.Application); err != nil || current.Number != 2 || current.Actor != winner.candidate.Actor || !bytes.Equal(current.YAML, v2) {
 		t.Fatalf("head differs from winning update at revision %d: %v", current.Number, err)
+	}
+	// Simulate a populated database from before schema markers were introduced.
+	ns := db.Collection("namespace")
+	lock := bson.M{"_id": "application-publication"}
+	before, err := ns.FindOne(ctx, lock).Raw()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ns.DeleteOne(ctx, bson.M{"_id": "schema"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := adapter.CheckSchema(ctx); !errors.Is(err, store.ErrSchemaMissing) {
+		t.Fatalf("old layout: %v", err)
+	}
+	for range 2 {
+		if err := adapter.ApplySchema(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after, err := ns.FindOne(ctx, lock).Raw()
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("publication lock changed: %v", err)
+	}
+	for _, number := range []int64{1, 2} {
+		if revision, err := r.Version(ctx, m.Application, number); err != nil || revision.Number != number {
+			t.Fatalf("retained revision %d: %v", number, err)
+		}
+	}
+	if current, err := r.Current(ctx, m.Application); err != nil || current.Number != 2 || !bytes.Equal(current.YAML, v2) {
+		t.Fatalf("head changed during setup: %v", err)
 	}
 	m.Operation, m.Expected, m.YAML = store.Delete, 2, nil
 	publish(3)

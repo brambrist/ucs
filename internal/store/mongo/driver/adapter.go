@@ -27,7 +27,7 @@ func New(db *mongo.Database) *Adapter {
 		scopes: db.Collection("config_scopes"), fragments: db.Collection("config_fragments")}
 }
 
-func (a *Adapter) Setup(ctx context.Context) error {
+func (a *Adapter) setup(ctx context.Context) error {
 	for _, name := range []string{a.heads.Name(), a.revisions.Name(), a.namespace.Name(), a.scopes.Name(), a.fragments.Name()} {
 		err := a.db.CreateCollection(ctx, name)
 		var server mongo.ServerError

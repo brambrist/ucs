@@ -55,7 +55,7 @@ func TestDeliveryParity(t *testing.T) {
 	}()
 
 	adapter := driver.New(db)
-	if err := adapter.Setup(ctx); err != nil {
+	if err := adapter.ApplySchema(ctx); err != nil {
 		t.Fatal(err)
 	}
 	repo, err := store.NewRepository(adapter, 3, 5*time.Second)

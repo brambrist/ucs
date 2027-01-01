@@ -1,0 +1,12 @@
+listen: "127.0.0.1:8080"
+database: ucs
+retention: 20
+mongo-min-pool-size: 0
+mongo-max-pool-size: 100
+storage-setup: false
+force-schema-override: false
+read-timeout: 2s
+read-attempt-timeout: 600ms
+read-max-attempts: 3
+# For scoped access, set application, dc, zone and host as needed.
+mongo-tls-skip-verify: false

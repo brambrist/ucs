@@ -1,10 +1,13 @@
 package remote_test
 
 import (
+	"bytes"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -54,5 +57,29 @@ func TestFetchRetryAndConditionalRead(t *testing.T) {
 	_, next, unchanged, err := reader.Fetch(t.Context(), selector, etag)
 	if err != nil || !unchanged || next != etag || calls.Load() != 3 {
 		t.Fatalf("unexpected conditional result: %q %v %v", next, unchanged, err)
+	}
+}
+
+func TestUpstreamTLS(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", `"r1"`)
+		w.Header().Set("X-UCS-Revision", "1")
+		w.Header().Set("Content-Type", "application/yaml")
+		fmt.Fprintln(w, "enabled: true")
+	}))
+	defer server.Close()
+	var logs bytes.Buffer
+	for _, skip := range []bool{false, true, false} {
+		reader, err := remote.NewWithOptions(server.URL, "test-token", ucs.DefaultReadPolicy(), remote.Options{SkipTLSVerify: skip, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = reader.Resolve(t.Context(), ucs.Selector{Application: "checkout"})
+		if (err == nil) != skip {
+			t.Fatalf("skip=%v, error: %v", skip, err)
+		}
+	}
+	if strings.Count(logs.String(), "verification disabled") != 1 {
+		t.Fatal("missing or repeated TLS warning")
 	}
 }

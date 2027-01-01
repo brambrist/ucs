@@ -1,5 +1,30 @@
 # Delivery and administration interfaces
 
+## Command configuration
+
+A command reads one flat YAML mapping up to 1 MiB. Search order is
+`--config PATH`, `./.<name>`, then `~/.config/<name>`. Names are
+`ucsd.yaml` for server and storage, `ucs-agent.yaml` for agent and
+`ucsctl.yaml` for CLI. Explicit flags override file values, including false.
+Unknown fields and secret keys fail validation. Tokens and MongoDB URIs
+come from the environment. The startup log records the selected file and
+effective option sources. Pool sizes default to 0 minimum and 100 maximum.
+
+The optional test flags `--upstream-tls-skip-verify` (agent),
+`--admin-tls-skip-verify` (CLI) and `--mongo-tls-skip-verify` (database)
+disable verification only for their own clients and log a warning.
+All default to false. HTTP clients continue to reject redirects.
+
+## Storage schema
+
+`ucsctl schema apply|check` and `ucsd storage schema apply|check` accept
+`--database NAME` (default `ucs`). Apply creates collections and unique indexes
+before writing the version to `namespace` under `_id: "schema"`. Check reads
+the marker only. Schema operations use `UCS_SCHEMA_MONGO_URI`. Migration applies the schema first and uses `UCS_MONGO_URI` for data writes. Server startup checks
+before warmup. `--force-schema-override` permits a missing or mismatched
+version with a warning. `--storage-setup` requires a validated admin, backup
+or restore credential.
+
 ## Runtime
 
 The Go contract is [ucs.Reader](../../client.go). A successful Resolve returns immutable-by-convention YAML bytes owned by the caller and the application revision. Map missing, invalid selector and unavailable to distinct Go errors. Honor context cancellation.

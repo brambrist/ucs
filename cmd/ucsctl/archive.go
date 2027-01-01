@@ -13,6 +13,7 @@ import (
 	"os"
 	"time"
 
+	"feanor/ucs/internal/appconfig"
 	"feanor/ucs/internal/archive"
 	store "feanor/ucs/internal/store/mongo"
 )
@@ -27,23 +28,29 @@ func runArchive(ctx context.Context, command string, args []string, stdout io.Wr
 	} else {
 		path = flags.String("from", "", "archive file to restore")
 	}
+	config := registerAdminFlags(flags)
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
 		_, err := io.WriteString(stdout, usage)
 		return err
 	} else if err != nil || flags.NArg() != 0 {
 		return errors.New("invalid archive command flags; see ucsctl --help")
 	}
-	if *path == "" {
-		return errors.New("an archive path is required")
-	}
 	tokenEnv := "UCS_RESTORE_TOKEN"
 	if backup {
 		tokenEnv = "UCS_BACKUP_TOKEN"
 	}
-	client, err := newAdminClient(tokenEnv, time.Minute)
+	settings, err := appconfig.Resolve(flags, *config, "ucsctl.yaml", "UCS_ADMIN_URL", tokenEnv)
 	if err != nil {
 		return err
 	}
+	if *path == "" {
+		return errors.New("an archive path is required")
+	}
+	client, err := newAdminClient(settings, tokenEnv, time.Minute, logger)
+	if err != nil {
+		return err
+	}
+	settings.Options().Log(logger, command)
 	target := client.base.JoinPath("admin", "v1", command)
 	if backup {
 		resp, err := client.request(ctx, http.MethodGet, target, "", "", "", nil)

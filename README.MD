@@ -47,6 +47,55 @@ The server and CLI profiles run `make debug` first and inherit the editor's
 environment. For those profiles, start VS Code from an environment with the
 required UCS variables set. Edit `.vscode/launch.json` to change command arguments.
 
+## Inspect startup settings
+
+Run `ucsd --version` or `ucsctl --version` to print the version, commit, and
+build date. Both commands log a JSON startup banner to stderr with the build
+metadata, selected mode, and effective settings. Each setting includes its
+source (`linearg`, `env`, `conf file`, or `default`). The banner masks
+credentials and connection URLs.
+
+Commands read a flat YAML mapping of non-secret flags. UCS looks for
+`--config PATH`, then `./.<name>`, then `~/.config/<name>`. Use
+[ucsd.yaml](deploy/ucsd.yaml.example) for the server and storage,
+[ucs-agent.yaml](deploy/ucs-agent.yaml.example) for the agent, and
+[ucsctl.yaml](deploy/ucsctl.yaml.example) for the CLI. Use the flags supported
+by the selected command. Schema commands also accept the server and CLI
+templates and use their MongoDB settings.
+
+Explicit flags, including `=false`, override file values. Omitted settings
+use built-in defaults. UCS logs the file path or that defaults are in use.
+Unknown keys, duplicate keys and files over 1 MiB fail startup. Supply
+tokens and MongoDB URIs through the environment. Move any existing
+`UCS_*` entries out of `ucsd.local.yaml` before using the local launcher.
+
+```yaml
+database: ucs
+listen: "127.0.0.1:8080"
+read-timeout: 2s
+```
+
+With the required credentials in the environment, start the server with
+`ucsd server --config server.yaml`. The same option is available for the
+agent, storage, and CLI subcommands.
+
+On Linux, use `./stop-local.sh` to request graceful shutdown of a server
+started by `./start-local.sh`. Use `./stop-local.sh reload` to send
+`SIGHUP`. The server and agent handle `SIGHUP` by stopping the current
+instance, rereading the startup YAML, and starting again in the same process.
+The listener is briefly unavailable during reload. A failed restart exits
+with an error. `SIGTERM` and Ctrl+C request shutdown.
+
+For test environments with self-signed certificates, the agent accepts
+`--upstream-tls-skip-verify`, the CLI accepts `--admin-tls-skip-verify`
+and MongoDB connections accept `--mongo-tls-skip-verify`. These settings
+default to false. Each bypass emits a warning and applies only to its own
+client. The MongoDB flag enables TLS and skips server certificate verification.
+
+Run `make build` to compile the release binaries. Make tracks Go sources,
+`go.mod`, `go.sum` and the Makefile. Repeating the build with current
+binaries skips compilation. Build metadata reflects the last rebuild.
+
 ## How a server inherits configuration
 
 Each YAML source document defines typed keys, required defaults, optional descriptions, and overrides. Resolution applies defaults, then global, DC, zone, and host overrides. Each supplied leaf replaces the previous value. Omitted properties inherit, including siblings inside the same object. Explicit values such as zero and false are preserved.
@@ -127,7 +176,12 @@ Build the server and CLI and set the MongoDB replica-set URI. This example uses 
 go build -o bin/ucsd ./cmd/ucsd
 go build -o bin/ucsctl ./cmd/ucsctl
 export UCS_MONGO_URI='mongodb://127.0.0.1:27018/?replicaSet=ucs-test'
+export UCS_SCHEMA_MONGO_URI="$UCS_MONGO_URI"
+bin/ucsctl schema apply --database ucs
+bin/ucsctl schema check --database ucs
 ```
+
+The disposable fixture uses one URI for both roles. In deployment, give `UCS_SCHEMA_MONGO_URI` to the schema administrator and `UCS_MONGO_URI` to the data service. Run schema setup before starting or upgrading the server. Repeat it for each database. The server checks the version before warming its cache. [Storage commands](cmd/ucsd/README.md#mongodb-storage-and-migration)
 
 ### Read any selector
 

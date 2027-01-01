@@ -2,6 +2,61 @@
 
 The YAML source reader now resolves a complete source document into a Go snapshot. The public reader types, retry wrapper, structured logger, and warmup staging functions also have unit tests. Versioned storage and the embedded reader have replica-set integration coverage.
 
+## Storage, startup and build changes
+
+Implemented in the order specified by [td.md](../../td.md). The startup
+loader now lives in `internal/appconfig`. Normal startup checks the storage
+version, and release builds track source changes.
+
+Run `go vet ./...` and `go test ./...` after each step. For storage changes, also run the replica-set suites below with `UCS_TEST_MONGO_URI` set. Update the root README, affected command and package docs, and [CLI and interface contracts](interfaces.md) with each change.
+
+### 1. Version the MongoDB storage schema
+
+Start with `internal/store/mongo/driver/schema.go` and `schema_test.go`. Add the missing-schema error alongside the repository errors in `internal/store/mongo/repository.go`. Then wire the commands through `cmd/ucsd/storage.go`, `cmd/ucsd/main.go` and `cmd/ucsctl/main.go`. Share the schema operation between both binaries. Update the existing `Setup` callers in the driver, embedded reader, delivery, source and archive tests before removing the old entry point.
+
+- [x] Move the existing collection and index setup into `driver.ApplySchema`. Write the version to `namespace` under `_id: "schema"` only after all five collections and both unique indexes are ready. Preserve the separate `application-publication` document. Start at version 2 so version 1 and a missing record exercise distinct cases.
+- [x] Add `store.ErrSchemaMissing`, `CheckSchema` and `CheckSchemaAgainst`. Include the stored and required versions on mismatch. Direct operators to `schema apply` for a missing marker and to `--force-schema-override` for a mismatch.
+- [x] Check the schema before server warmup in every mode. Allow the override with a warning only for missing or mismatched versions. Propagate database and decoding errors. Require explicit `--storage-setup` and a validated admin, backup or restore token for startup DDL.
+- [x] Add `ucsctl schema apply|check` and `ucsd storage schema apply|check`. Apply before `storage migrate` and check before `delete-scope`. Keep legacy BSON conversion in the migration command.
+- [x] Test all version comparisons, a fresh database, repeat application, failure before the marker write, and startup with each flag. Update the driver, delivery, CLI and archive fixtures to provision their test databases explicitly. Verify ordinary startup issues no DDL.
+- [x] Exercise an upgrade from the current layout. Publish an application using the existing collections and indexes, remove the schema marker, and confirm startup fails with the apply instruction. Apply twice and verify the head, retained revisions and publication generation are unchanged. Read the published configuration after reapplying the schema. Also verify that an empty database with the marker accepts a first restore.
+
+### 2. Separate MongoDB credentials
+
+Centralize connection options for both binaries. Test the URI helper independently of MongoDB. For the role test, use a disposable replica set with authentication enabled and two users scoped to the same database.
+
+- [x] Use `UCS_SCHEMA_MONGO_URI` for schema commands and explicit setup, and `UCS_MONGO_URI` for server data, change streams, migration writes and scope deletion. Close the setup client after DDL. Keep the two connections on the same target database. Test with separate roles and verify that ordinary server startup works with only data permissions.
+- [x] Build URIs from a credential-free base, credentials and replica-set name. Accept `mongodb` and `mongodb+srv`, escape credentials and query values, preserve unrelated options and reject embedded credentials, empty bases and unsupported schemes. Test both schemes, multiple hosts, special characters, existing query parameters and error redaction.
+- [x] Verify that the data user can publish and observe a change stream but cannot create indexes. Verify that migration applies the schema with the administrative connection before converting revisions with the data connection. Check that a missing schema URI stops explicit setup before any write.
+
+### 3. Finish command YAML configuration
+
+Move the loader and its tests from `internal/startup/options.go` and `options_test.go` together. Update the server, agent and storage parsers in `cmd/ucsd` and both the source and archive parsers in `cmd/ucsctl`. Keep the startup banner consistent across commands.
+
+- [x] Move shared loading and resolution into `internal/appconfig`. Use one registration function per command and capture `flags.Visit` before setting file values. Test explicit `=false`, including flags after a CLI operand. Keep the existing size and validation checks.
+- [x] Use `--config PATH`, then `./.<name>`, then `~/.config/<name>`. The file names are `ucsd.yaml` for server and storage, `ucs-agent.yaml` for the agent and `ucsctl.yaml` for the CLI. Fail on an unreadable explicit path or invalid file. Log the selected path or that defaults are in use. Recheck discovery on reload.
+- [x] Allow only command-specific non-secret settings, including endpoints, database, retention, pool sizes, selectors and schema flags. Keep the MongoDB credentials type separate from YAML. Reject token and credential keys. Preserve `UCS_ADMIN_URL` as an environment input for the CLI. Test precedence, unknown fields, oversized files and redaction.
+- [x] Add `deploy/*.example` templates and ignore filled local files. Update the local launcher setup instructions so operators can move credentials out of `ucsd.local.yaml` before upgrading.
+
+### 4. Add opt-in TLS settings for test environments
+
+Wire the three settings through `remote/reader.go`, `cmd/ucsctl/main.go` and the shared MongoDB connection options from step 2. Exercise the agent and CLI against local HTTPS test servers and the MongoDB option against a TLS-enabled replica set.
+
+- [x] Add independent options for the agent upstream, CLI administrative HTTPS and MongoDB connections. Preserve `remote.New` and add a constructor with options. Keep verification enabled by default and warn when a bypass is active. Scope transport changes to the individual client.
+- [x] Test default rejection and explicit acceptance of a self-signed certificate, warning output, and isolation between clients. Retain the existing redirect and loopback HTTP rules.
+
+### 5. Make release builds incremental
+
+Change the release binary rule in `Makefile`. Check the direct targets `make bin/ucsd` and `make bin/ucsctl` as well as `make build`, since the local launcher uses the direct server target.
+
+- [x] Replace `FORCE` with Go files discovered by `find`, plus `go.mod` and `go.sum`. Prune Git, binary and temporary directories. Keep `$(BIN_DIR)` order-only and retain build metadata on rebuilds.
+- [x] Run `make build` twice and verify the second run leaves both binary timestamps intact. Touch a shared Go source, verify both binaries rebuild, then verify the next run is current.
+
+### 6. Verify documentation and upgrade order
+
+- [x] Walk through the examples in the root and command READMEs, package docs, deployment templates and interface specification. Cover source upload and download, schema errors, credentials, config precedence, TLS warnings and migration.
+- [x] For an existing installation, move secrets into the environment, provision the schema account and run `ucsctl schema apply` followed by `ucsctl schema check` against the target database before starting the upgraded server. Verify a data-only restart and a CLI source round trip. Follow the [reader upgrade order](../../cmd/ucsd/README.md) before converting legacy revisions.
+
 ## Completed: resolve the checkout fixture from YAML
 
 - [x] Decode one source document using the [v1 schema rules](spec.md). Validate defaults and override types, reject duplicate keys and unknown fields, and retain descriptions in the source representation.

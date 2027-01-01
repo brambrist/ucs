@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"feanor/ucs"
+	"feanor/ucs/internal/httpclient"
 )
 
 // ErrMissing indicates the upstream reported that the application is absent.
@@ -30,6 +32,16 @@ type Reader struct {
 
 // New uses TLS for remote services and permits plain HTTP on numeric loopback.
 func New(upstream, token string, policy ucs.ReadPolicy) (*Reader, error) {
+	return NewWithOptions(upstream, token, policy, Options{})
+}
+
+// Options controls the upstream transport. SkipTLSVerify is for test environments only.
+type Options struct {
+	SkipTLSVerify bool
+	Logger        *slog.Logger
+}
+
+func NewWithOptions(upstream, token string, policy ucs.ReadPolicy, opts Options) (*Reader, error) {
 	address, err := url.Parse(upstream)
 	if err != nil || address.Hostname() == "" || address.User != nil || address.RawQuery != "" || address.Fragment != "" ||
 		(address.Scheme != "https" && !(address.Scheme == "http" && net.ParseIP(address.Hostname()).IsLoopback())) {
@@ -44,9 +56,18 @@ func New(upstream, token string, policy ucs.ReadPolicy) (*Reader, error) {
 	if policy.Timeout <= 0 || policy.AttemptTimeout <= 0 || policy.MaxAttempts < 1 {
 		return nil, errors.New("invalid read policy")
 	}
-	return &Reader{upstream: *address, token: token, policy: policy, client: &http.Client{
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}, nil
+	client, err := httpclient.New(0, opts.SkipTLSVerify)
+	if err != nil {
+		return nil, err
+	}
+	if opts.SkipTLSVerify {
+		logger := opts.Logger
+		if logger == nil {
+			logger = slog.Default()
+		}
+		logger.Warn("upstream TLS certificate verification disabled")
+	}
+	return &Reader{upstream: *address, token: token, policy: policy, client: client}, nil
 }
 
 func (r *Reader) Resolve(ctx context.Context, s ucs.Selector) (ucs.Snapshot, error) {
