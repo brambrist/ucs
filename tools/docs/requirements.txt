@@ -26,7 +26,7 @@ backrefs==8.1
 beautifulsoup4==4.15.0
 certifi==2026.11.20
 charset-normalizer==3.5.3
-click==8.1.8
+click==8.5.1
 colorama==0.4.6
 ghp-import==2.1.0
 importlib_metadata==9.0.1
