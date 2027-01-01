@@ -1,0 +1,13 @@
+{
+  "name": "ucs-docs-tools",
+  "private": true,
+  "description": "Node tooling for the UCS documentation: markdownlint-cli2, prettier and spectral. Installed by `make docs-install`; run through the `docs-*` Makefile targets (see docs/README.md).",
+  "engines": {
+    "node": "^22 || >=24"
+  },
+  "devDependencies": {
+    "@stoplight/spectral-cli": "6.17.1",
+    "markdownlint-cli2": "0.25.0",
+    "prettier": "3.10.3"
+  }
+}

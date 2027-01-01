@@ -1,0 +1,173 @@
+# Documentation site: MkDocs with the Material theme.
+#
+#   make docs-serve   preview at http://127.0.0.1:8000 with live reload
+#   make docs-build   mkdocs build --strict --clean into site/
+#
+# `strict: true` turns every warning into a failure: a broken link, a missing
+# anchor, a page that is neither in the navigation nor excluded. The layout
+# follows Diátaxis (getting started, how-to, reference, explanation) plus
+# decisions and the specification index; docs/README.md documents the setup.
+
+site_name: UCS
+site_description: >-
+  UCS, the Unified Configuration Service: versioned YAML configuration selected
+  by application, DC, zone and host.
+# Set site_url when the site is published: it is needed for the sitemap and for
+# canonical links.
+
+# Documentation is edited on main. edit_uri points the pencil button of every
+# page at its source file (docs/ is appended to the path automatically).
+repo_url: https://github.com/brambrist/ucs
+repo_name: brambrist/ucs
+edit_uri: edit/main/docs/
+
+strict: true
+
+docs_dir: docs
+site_dir: site
+
+# Pages that are documentation for contributors, not for the site's readers.
+# They are still linted and link-checked; they are only left out of the build.
+exclude_docs: |
+  README.md
+
+# Files outside docs/ that `mkdocs serve` must watch as well.
+watch:
+  - api/openapi.yaml
+
+hooks:
+  # Exposes api/openapi.yaml to the build without copying it into docs/ (see
+  # the module docstring); reference/rest-api.md renders it.
+  - tools/docs/mkdocs_hooks.py
+
+nav:
+  - Overview: index.md
+  - Getting started:
+      - getting-started/quickstart.md
+  - How-to guides:
+      - how-to/run-server.md
+      - how-to/scope-read-tokens.md
+      - how-to/run-agent.md
+      - how-to/administer-with-ucsctl.md
+      - how-to/backup-restore.md
+      - how-to/migrate-storage.md
+      - how-to/embed-reader.md
+      - how-to/debug.md
+  - Reference:
+      - reference/rest-api.md
+      - reference/cli/ucsd.md
+      - reference/cli/ucsctl.md
+      - reference/go-api.md
+      - reference/source-schema.md
+      - reference/configuration.md
+  - Explanation:
+      - explanation/architecture.md
+      - explanation/resolution.md
+      - explanation/revisions.md
+      - explanation/read-policy.md
+      - explanation/storage-model.md
+  - Decisions:
+      - adr/index.md
+      - adr/template.md
+      - adr/0001-bearer-tokens.md
+      - adr/0002-fragment-storage.md
+      - adr/0003-tar-archive.md
+      - adr/0004-single-daemon.md
+  - Specifications:
+      - specs/index.md
+
+validation:
+  nav:
+    # Pages that exist in docs/ but not in nav (or exclude_docs) fail the build.
+    omitted_files: warn
+  links:
+    # A #fragment that matches no heading on the target page fails the build.
+    anchors: warn
+
+theme:
+  name: material
+  # System fonts only: the site loads no web fonts, so it renders the same
+  # way on an intranet.
+  font: false
+  features:
+    - content.code.copy
+    - content.action.edit
+    - navigation.sections
+    - navigation.top
+    - navigation.tracking
+    - navigation.path
+    - search.highlight
+    - search.suggest
+    - search.share
+    - toc.follow
+  palette:
+    - media: "(prefers-color-scheme)"
+      toggle:
+        icon: material/brightness-auto
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Use system preference
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+      permalink_title: Link to this section
+      # Unicode-aware slugs in the form lychee derives from headings when it
+      # checks #fragments offline (lychee.toml).
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  - pymdownx.betterem
+  - pymdownx.caret
+  - pymdownx.details
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.keys
+  - pymdownx.mark
+  # pymdownx.smartsymbols is deliberately off: it would turn a bare "--flag"
+  # into an en dash. Flags and commands go in backticks anyway.
+  # Snippets include the Example functions of the Go packages into
+  # docs/reference/go-api.md. Paths are relative to the repository root, where
+  # make docs-build runs; check_paths makes a wrong path fail the strict build
+  # instead of rendering an empty block.
+  - pymdownx.snippets:
+      check_paths: true
+  - pymdownx.superfences:
+      custom_fences:
+        # ```mermaid blocks. The theme renders them itself and, on a page that
+        # has one, loads Mermaid 11 from unpkg at view time: the only
+        # third-party request the site makes.
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  - pymdownx.tilde
+
+plugins:
+  - search
+  # Renders <redoc src="..."/> in a page as Redoc (bundled, no CDN); used by
+  # reference/rest-api.md.
+  - redoc-tag

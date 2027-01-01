@@ -1,0 +1,19 @@
+# Files prettier must not format. Scope is "*.md" and "*.{yaml,yml}" from the
+# repository root (make docs-format, make docs-lint); the downloaded trees
+# below are in .gitignore as well, listed here to keep the scope explicit.
+
+# Downloaded or generated trees.
+.venv/
+node_modules/
+site/
+
+# The Go linter configuration belongs to the Go toolchain (make lint), and
+# prettier would strip the aligned comments of its linter lists.
+.golangci.yml
+
+# YAML fixtures are read as raw text by Go tests, which mutate the exact
+# spelling of a line to produce invalid inputs (source/source_test.go).
+testdata/
+
+# Generated pages: the CLI reference script owns their layout (docs/README.md).
+docs/reference/cli/

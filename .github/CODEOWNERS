@@ -1,0 +1,8 @@
+# Code owners of the repository.
+#
+# Every pull request needs a review from the owner. Add a pattern here when a
+# part of the tree gains a dedicated maintainer; the last matching pattern wins.
+#
+#   https://docs.github.com/articles/about-code-owners
+
+* @brambrist

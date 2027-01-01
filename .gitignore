@@ -1,0 +1,23 @@
+# Build outputs (make build / make cover)
+/bin/
+coverage.out
+*.out
+
+# IDE
+.idea/
+*.iml
+
+# OS
+.DS_Store
+
+# Local environments (make docs-install)
+/.venv/
+node_modules/
+__pycache__/
+
+# Documentation site (make docs-build) and tool caches (make docs-install,
+# make docs-link-check)
+/site/
+/.vale/styles/*
+!/.vale/styles/config/
+.lycheecache

@@ -1,35 +1,42 @@
 # ucsctl
 
-Build from the repository root with `make bin/ucsctl`. Set `UCS_ADMIN_URL`
-to the UCS server base URL and `UCS_ADMIN_TOKEN` to a full-source operator
-credential. The client accepts HTTPS and numeric loopback HTTP.
+`ucsctl` is the command-line client of the UCS administration API. It publishes and downloads the source of an application, and backs up or restores a whole namespace. Four commands:
+
+- `ucsctl upload FILE (--create | --if-match '"r12"')`
+- `ucsctl download APP [--revision N] [--out FILE]`
+- `ucsctl backup [--out FILE]`
+- `ucsctl restore --from FILE`
+
+The commands are implemented in [`internal/cli`](../../internal/cli); [`main.go`](main.go) only sets up signals and the exit code. Build it from the repository root with `make build`, which writes `bin/ucsctl`.
+
+## Help and version
 
 ```sh
-bin/ucsctl upload checkout.yaml --create
-bin/ucsctl upload checkout.yaml --if-match '"r12"'
-bin/ucsctl download checkout
-bin/ucsctl download checkout --out current.yaml
-bin/ucsctl download checkout --revision 10 --out previous.yaml
+bin/ucsctl --help
+bin/ucsctl upload --help
+bin/ucsctl download --help
+bin/ucsctl backup --help
+bin/ucsctl restore --help
+bin/ucsctl --version
 ```
 
-Upload sends the full YAML source. Create requires a missing application.
-Conditional replacement requires the current ETag. Upload and download report
-the returned ETag as JSON on stderr. Download renders the stored source as
-YAML and writes it to stdout by default or atomically replaces the requested
-output file. Comments, formatting, and key order may change after storage.
+`--version` must be the only argument. It prints one line, `ucsctl <version> (commit <commit>, built <date>)`, with the values `make build` stamped in.
 
-## Archive recovery
+## Output
 
-Set `UCS_BACKUP_TOKEN` to export the server's MongoDB namespace and
-`UCS_RESTORE_TOKEN` to restore to a server configured for an empty namespace.
-Both commands use `UCS_ADMIN_URL`.
+Data goes to stdout and diagnostics to stderr, so a download can be piped. The diagnostics are plain text, one line per result or failure, prefixed with `ucsctl:`. An upload reports its result on stderr:
 
-```sh
-bin/ucsctl backup --out ucs-backup.tar
-bin/ucsctl restore --from ucs-backup.tar
+```console
+$ bin/ucsctl upload testdata/checkout.yaml --create
+ucsctl: uploaded checkout at "r1"
 ```
 
-Backup streams tar bytes to stdout when `--out` is omitted. Restore validates
-the versioned manifest, checksums, and source documents before committing.
-The archive preserves retained revisions, tombstones, actors, and timestamps.
-The maximum archive size is 64 MiB.
+## Documentation
+
+The documentation lives in `docs/`, not in this file:
+
+- [ucsctl reference](../../docs/reference/cli/ucsctl.md): every command and flag, generated from the help text.
+- [Configuration](../../docs/reference/configuration.md): `UCS_ADMIN_URL`, the operation credentials, and every flag.
+- [Administer with ucsctl](../../docs/how-to/administer-with-ucsctl.md): create, download, replace with an ETag, history, rollback, and override edits.
+- [Back up and restore a namespace](../../docs/how-to/backup-restore.md): `backup` and `restore`, the archive layout, and the size limits.
+- [REST API](../../docs/reference/rest-api.md): the API the client talks to.

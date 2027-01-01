@@ -1,0 +1,34 @@
+# Dependabot opens one pull request per dependency update, on a weekly schedule.
+version: 2
+updates:
+  # Modules in go.mod: runtime dependencies and the go tool dependencies.
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+
+  # Actions used by .github/workflows/*.yml, by the major tags they name.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+
+  # Base images of build/Dockerfile.
+  - package-ecosystem: docker
+    directory: /build
+    schedule:
+      interval: weekly
+
+  # Node packages of the documentation toolchain (tools/docs/package.json and
+  # its lockfile): markdownlint-cli2, prettier and spectral.
+  - package-ecosystem: npm
+    directory: /tools/docs
+    schedule:
+      interval: weekly
+
+  # Python packages of the documentation toolchain (tools/docs/requirements.txt).
+  # Updates are resolved against the Python named in tools/docs/.python-version.
+  - package-ecosystem: pip
+    directory: /tools/docs
+    schedule:
+      interval: weekly
