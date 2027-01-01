@@ -173,11 +173,11 @@ func ucsctlPage(ctx context.Context) (page, error) {
 	const root = "ucsctl"
 
 	p := page{
-		binary: root, summary: "`ucsctl` administers UCS through the administration API: it uploads and downloads application source, and backs up or restores the MongoDB namespace.",
+		binary: root, summary: "`ucsctl` administers application sources and archives through the administration API. Its schema commands connect directly to MongoDB.",
 		guides:  "[Administer with ucsctl](../../how-to/administer-with-ucsctl.md) and [Back up and restore](../../how-to/backup-restore.md) show the commands in use.",
 		version: "`ucsctl --version` prints one line with the version, the commit and the build date.",
 	}
-	for _, command := range []string{root, "upload", "download", "backup", "restore"} {
+	for _, command := range []string{root, "schema", "upload", "download", "backup", "restore"} {
 		heading := "ucsctl"
 
 		args := []string{"--help"}
@@ -216,7 +216,8 @@ func captured(command string, err error, stdout, stderr *bytes.Buffer) (string, 
 		return "", fmt.Errorf("%s --help printed nothing", command)
 	}
 
-	return strings.TrimSuffix(stdout.String(), "\n"), nil
+	// Expand the flag package's indentation to the same eight-column tab stop.
+	return strings.ReplaceAll(strings.TrimSuffix(stdout.String(), "\n"), "    \t", "        "), nil
 }
 
 // synopsisLine returns the line of help that starts with prefix, trimmed.

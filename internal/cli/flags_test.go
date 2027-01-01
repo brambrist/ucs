@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"flag"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -219,5 +221,35 @@ func TestDownloadRevisionValidation(t *testing.T) {
 				t.Fatalf("Run() = %v, want an error containing %q", err, test.want)
 			}
 		})
+	}
+}
+
+func TestAdminTLS(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+
+	config := filepath.Join(t.TempDir(), "ucsctl.yaml")
+	if err := os.WriteFile(config, []byte("admin-url: "+server.URL+"\nadmin-tls-skip-verify: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, skip := range []bool{false, true, false} {
+		var out output
+
+		args := []string{"download", "checkout", "--config", config}
+		if !skip {
+			args = append(args, "--admin-tls-skip-verify=false")
+		}
+
+		err := Run(t.Context(), args, fixedEnv(map[string]string{"UCS_ADMIN_TOKEN": credential}), out.streams(nil))
+
+		logs := out.stderr.String()
+		if err == nil || strings.Contains(err.Error(), "HTTP 503") != skip || strings.Contains(logs, "verification disabled") != skip || strings.Contains(logs, credential) {
+			t.Fatalf("skip=%v, error: %v", skip, err)
+		}
 	}
 }

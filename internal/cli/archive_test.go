@@ -39,7 +39,7 @@ func TestArchiveRoundTrip(t *testing.T) {
 		db := mongotest.Database(t, client, "ucs_archive")
 
 		adapter := driver.New(db)
-		if err := adapter.Setup(ctx); err != nil {
+		if err := adapter.ApplySchema(ctx); err != nil {
 			t.Fatal(err)
 		}
 

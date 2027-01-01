@@ -17,6 +17,7 @@ import (
 	"github.com/brambrist/ucs"
 	"github.com/brambrist/ucs/embedded"
 	"github.com/brambrist/ucs/internal/admin"
+	"github.com/brambrist/ucs/internal/storagecli"
 )
 
 // fixedEnv builds a getenv function over a table; unlisted names are unset.
@@ -75,7 +76,7 @@ func TestRunUsage(t *testing.T) {
 			want: "flag provided but not defined: -port", stderr: "Usage of ucsd server:",
 		},
 		{name: "unexpected argument", args: []string{"server", "extra"}, want: "unexpected server arguments"},
-		{name: "storage usage", args: []string{"storage", "migrate", "extra"}, want: storageUsage},
+		{name: "storage usage", args: []string{"storage", "migrate", "extra"}, want: "unexpected storage arguments"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -399,7 +400,7 @@ func TestServerAcceptsValidConfiguration(t *testing.T) {
 		t.Fatalf("parseServerConfig() = %v", err)
 	}
 
-	if config.uri != "mongodb://localhost/?replicaSet=ucs-test" || config.database != "ucs" || config.address != "127.0.0.1:8080" ||
+	if config.uri != "mongodb://localhost/?replicaSet=ucs-test" || config.mongo.Database != "ucs" || config.address != "127.0.0.1:8080" ||
 		config.certFile != "server.crt" || config.keyFile != "server.key" || config.retention != 7 || config.token != "scoped" {
 		t.Fatalf("unexpected configuration %+v", config)
 	}
@@ -456,7 +457,7 @@ type connectionSpy struct {
 	err     error
 }
 
-func (s *connectionSpy) connect(_, _ string) (storageBackend, error) {
+func (s *connectionSpy) connect(_ string, _ *storagecli.MongoFlags) (storageBackend, error) {
 	s.calls++
 	if s.err != nil {
 		return nil, s.err
@@ -559,5 +560,24 @@ func TestStartServerConnectsAfterValidation(t *testing.T) {
 
 	if spy.calls != 1 {
 		t.Fatalf("connection made %d time(s), want once", spy.calls)
+	}
+}
+
+func TestServerConfigFile(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "server.yaml")
+
+	data := []byte("database: example\nstorage-setup: true\nforce-schema-override: true\nmongo-max-pool-size: 15\n")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := parseServerConfig([]string{"--config", path, "--storage-setup=false", "--database", "cli"}, fixedEnv(serverEnv()), io.Discard, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if cfg.schemaURI != "" || !cfg.forceSchema || cfg.mongo.Database != "cli" || cfg.mongo.MaxPool != 15 {
+		t.Fatal("server YAML or flag precedence failed")
 	}
 }

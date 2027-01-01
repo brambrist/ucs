@@ -13,6 +13,8 @@ import (
 )
 
 var (
+	// ErrSchemaMissing reports an absent storage schema marker.
+	ErrSchemaMissing = errors.New("MongoDB schema missing; run ucsctl schema apply")
 	// ErrConflict reports a publication whose revision precondition no longer
 	// holds, including a create for an application that already exists.
 	ErrConflict = errors.New("revision precondition failed")

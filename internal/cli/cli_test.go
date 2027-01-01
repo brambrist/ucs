@@ -38,7 +38,7 @@ func TestSourceRoundTrip(t *testing.T) {
 	db := mongotest.Database(t, client, "ucs_cli")
 
 	adapter := driver.New(db)
-	if err := adapter.Setup(ctx); err != nil {
+	if err := adapter.ApplySchema(ctx); err != nil {
 		t.Fatal(err)
 	}
 
@@ -250,3 +250,23 @@ func TestVersionFlag(t *testing.T) {
 type failingWriter struct{}
 
 func (failingWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestSchemaCommands(t *testing.T) {
+	db := mongotest.Database(t, mongotest.Connect(t), "ucs_cli_schema")
+	env := fixedEnv(map[string]string{"UCS_SCHEMA_MONGO_URI": os.Getenv("UCS_TEST_MONGO_URI")})
+
+	args := []string{"schema", "check", "--database", db.Name(), "--config", "../../deploy/ucsctl.yaml.example"}
+	if err := Run(t.Context(), args, env, discardStreams()); !errors.Is(err, store.ErrSchemaMissing) {
+		t.Fatalf("schema check on empty database: %v", err)
+	}
+
+	for range 2 {
+		if err := Run(t.Context(), []string{"schema", "--database", db.Name(), "apply"}, env, discardStreams()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := Run(t.Context(), args, env, discardStreams()); err != nil {
+		t.Fatal(err)
+	}
+}

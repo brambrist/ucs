@@ -1,6 +1,6 @@
 # Storage model
 
-UCS keeps everything in one MongoDB database: five collections that hold the history, the current values, the scope tree, and one lock. This page describes each collection, the marker that records the storage format, and the lock that serializes every writer.
+UCS keeps everything in one MongoDB database: five collections that hold the history, the current values, the scope tree, and one lock. This page describes each collection, the markers for setup and migration, and the lock that serializes every writer.
 
 The names of collections and fields are part of the stored format. They don't change between releases.
 
@@ -51,21 +51,22 @@ erDiagram
     namespace {
         string _id PK
         int generation
+        int version
         int schema_version
         int skipped
         date completed_at
     }
 ```
 
-| Collection         | One document per                        | Holds                                                         |
-| ------------------ | --------------------------------------- | ------------------------------------------------------------- |
-| `heads`            | Application                             | The current revision number and the deletion state.           |
-| `revisions`        | Revision                                | The immutable history: author, operation, time, source.       |
-| `config_fragments` | Application, scope, and parameter       | The current values, materialized for reads.                   |
-| `config_scopes`    | Zone or host                            | The scope tree, shared by every application.                  |
-| `namespace`        | The lock, and the schema version marker | Writes serialize on the lock. The marker records a migration. |
+| Collection         | One document per                  | Holds                                                   |
+| ------------------ | --------------------------------- | ------------------------------------------------------- |
+| `heads`            | Application                       | The current revision number and the deletion state.     |
+| `revisions`        | Revision                          | The immutable history: author, operation, time, source. |
+| `config_fragments` | Application, scope, and parameter | The current values, materialized for reads.             |
+| `config_scopes`    | Zone or host                      | The scope tree, shared by every application.            |
+| `namespace`        | The lock and two version markers  | The markers record setup and migration separately.      |
 
-`ucsd` creates the five collections and their indexes at startup, but only when the server writes. A read-only server needs no permission to create them.
+`ucsctl schema apply` creates the five collections and their indexes using the schema administrator account. The server checks the version with its data account before warming the cache.
 
 ## Heads
 
@@ -142,7 +143,7 @@ Two trees hang from the root. The application-level zones, the ones a selector w
 
 ## The namespace collection
 
-`namespace` holds two kinds of document.
+`namespace` holds three kinds of document.
 
 The first is the publication lock, `_id` `application-publication`. Every write transaction updates it once and increments its `generation`, which makes all writers conflict on one document. The lock serializes four write paths:
 
@@ -151,7 +152,13 @@ The first is the publication lock, `_id` `application-publication`. Every write 
 - A scope deletion, which must not race the fragments that would use the scope.
 - The conversion of a legacy revision, which writes fragments as well.
 
-The second is the schema version marker, `_id` `schema_version`:
+The setup marker, `_id` `schema`, records the required storage version. A fresh database has this marker after setup, even when it has no legacy revisions.
+
+```js
+{ _id: "schema", version: 2 }
+```
+
+The migration marker has `_id` `schema_version`:
 
 ```javascript
 { _id: "schema_version", schema_version: 2, skipped: 0, completed_at: ISODate("...") }

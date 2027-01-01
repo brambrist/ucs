@@ -1,10 +1,12 @@
 package remote_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -535,5 +537,34 @@ func TestNewValidation(t *testing.T) {
 				t.Fatalf("zero policy: %v after %d calls", err, calls.Load())
 			}
 		})
+	}
+}
+
+func TestUpstreamTLS(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("ETag", `"r1"`)
+		w.Header().Set("X-UCS-Revision", "1")
+		w.Header().Set("Content-Type", "application/yaml")
+		_, _ = fmt.Fprintln(w, "enabled: true")
+	}))
+	defer server.Close()
+
+	var logs bytes.Buffer
+	for _, skip := range []bool{false, true, false} {
+		reader, err := remote.NewWithOptions(server.URL, token, testPolicy(), remote.Options{SkipTLSVerify: skip, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		_, err = reader.Resolve(t.Context(), ucs.Selector{Application: "checkout"})
+		if (err == nil) != skip {
+			t.Fatalf("skip=%v, error: %v", skip, err)
+		}
+	}
+
+	if strings.Count(logs.String(), "verification disabled") != 1 {
+		t.Fatal("missing or repeated TLS warning")
 	}
 }

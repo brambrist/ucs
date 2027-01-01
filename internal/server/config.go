@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -12,12 +13,17 @@ import (
 
 	"github.com/brambrist/ucs"
 	"github.com/brambrist/ucs/internal/admin"
+	"github.com/brambrist/ucs/internal/appconfig"
+	"github.com/brambrist/ucs/internal/storagecli"
 	"github.com/brambrist/ucs/internal/store"
 )
 
 // serverFlags is the server command line as parsed, before validation.
 type serverFlags struct {
-	listen, database             string
+	listen                       string
+	mongo                        *storagecli.MongoFlags
+	storageSetup, forceSchema    bool
+	options                      appconfig.Options
 	tlsCert, tlsKey              string
 	adminApplication, adminActor string
 	adminGrants, readSelectors   string
@@ -29,11 +35,14 @@ type serverFlags struct {
 // serverConfig is the validated configuration of one server run. Every field
 // has been checked before anything connects to MongoDB.
 type serverConfig struct {
-	uri, database string
-	address       string
-	certFile      string
-	keyFile       string
-	policy        ucs.ReadPolicy
+	uri, schemaURI string
+	mongo          *storagecli.MongoFlags
+	forceSchema    bool
+	options        appconfig.Options
+	address        string
+	certFile       string
+	keyFile        string
+	policy         ucs.ReadPolicy
 	// token is the workload credential behind the read route.
 	token string
 	// scopes is nil to permit every selector.
@@ -56,11 +65,15 @@ func parseServerConfig(args []string, getenv func(string) string, stdout, stderr
 	}
 
 	config := &serverConfig{
-		uri: getenv("UCS_MONGO_URI"), database: flags.database, address: flags.listen,
+		uri: getenv("UCS_MONGO_URI"), mongo: flags.mongo, forceSchema: flags.forceSchema, options: flags.options, address: flags.listen,
 		certFile: flags.tlsCert, keyFile: flags.tlsKey, retention: flags.retention,
 	}
-	if config.uri == "" || config.database == "" {
+	if config.uri == "" || config.mongo.Database == "" {
 		return nil, errors.New("set UCS_MONGO_URI and specify a database")
+	}
+
+	if err := config.mongo.Validate(); err != nil {
+		return nil, err
 	}
 
 	if config.policy, err = flags.policy.Normalized(); err != nil {
@@ -79,6 +92,19 @@ func parseServerConfig(args []string, getenv func(string) string, stdout, stderr
 		return nil, err
 	}
 
+	if flags.storageSetup {
+		if !config.writes() && config.archive.BackupToken == "" {
+			return nil, errors.New("--storage-setup requires an admin, backup or restore token")
+		}
+
+		config.schemaURI = getenv("UCS_SCHEMA_MONGO_URI")
+		if config.schemaURI == "" {
+			return nil, errors.New("set UCS_SCHEMA_MONGO_URI for --storage-setup")
+		}
+	}
+
+	config.options.Credentials(getenv, "UCS_MONGO_URI", "UCS_SCHEMA_MONGO_URI", "UCS_READ_TOKEN", "UCS_READ_ALL_TOKEN", "UCS_ADMIN_TOKEN", "UCS_BACKUP_TOKEN", "UCS_RESTORE_TOKEN")
+
 	if err := config.listener(); err != nil {
 		return nil, err
 	}
@@ -86,13 +112,16 @@ func parseServerConfig(args []string, getenv func(string) string, stdout, stderr
 	return config, nil
 }
 
-func parseServerFlags(args []string, stdout, stderr io.Writer) (*serverFlags, error) {
-	var f serverFlags
+func registerServerFlags() (*flag.FlagSet, *serverFlags) {
+	f := &serverFlags{}
 
 	defaults := ucs.DefaultReadPolicy()
 	flags := newFlags("server", "  ucsd server [flags]")
 	flags.StringVar(&f.listen, "listen", "127.0.0.1:8080", "HTTP listen address")
-	flags.StringVar(&f.database, "database", "ucs", "MongoDB database")
+	appconfig.ConfigFlag(flags)
+	f.mongo = storagecli.RegisterFlags(flags)
+	flags.BoolVar(&f.storageSetup, "storage-setup", false, "apply the schema using UCS_SCHEMA_MONGO_URI before startup")
+	flags.BoolVar(&f.forceSchema, "force-schema-override", false, "allow a missing or mismatched storage schema with a warning")
 	flags.StringVar(&f.tlsCert, "tls-cert", "", "TLS certificate file")
 	flags.StringVar(&f.tlsKey, "tls-key", "", "TLS key file")
 	flags.StringVar(&f.adminApplication, "admin-application", "", "application the source administrator can access")
@@ -108,6 +137,11 @@ func parseServerFlags(args []string, stdout, stderr io.Writer) (*serverFlags, er
 	flags.DurationVar(&f.policy.AttemptTimeout, "read-attempt-timeout", defaults.AttemptTimeout, "deadline per read attempt")
 	flags.IntVar(&f.policy.MaxAttempts, "read-max-attempts", defaults.MaxAttempts, "maximum attempts per read")
 
+	return flags, f
+}
+
+func parseServerFlags(args []string, stdout, stderr io.Writer) (*serverFlags, error) {
+	flags, f := registerServerFlags()
 	if err := parseFlags(flags, args, stdout, stderr); err != nil {
 		return nil, err
 	}
@@ -116,7 +150,14 @@ func parseServerFlags(args []string, stdout, stderr io.Writer) (*serverFlags, er
 		return nil, errors.New("unexpected server arguments")
 	}
 
-	return &f, nil
+	opts, err := appconfig.Resolve(flags, nil, "ucsd.yaml")
+	if err != nil {
+		return nil, err
+	}
+
+	f.options = opts
+
+	return f, nil
 }
 
 // readCredential resolves the workload credential. UCS_READ_ALL_TOKEN serves
@@ -244,8 +285,7 @@ func (c *serverConfig) listener() error {
 	return nil
 }
 
-// writes reports whether the server publishes revisions or restores a
-// namespace, and therefore needs the storage set up.
+// writes reports whether the server publishes revisions or restores a namespace.
 func (c *serverConfig) writes() bool {
 	return c.source.Token != "" || c.archive.RestoreToken != ""
 }

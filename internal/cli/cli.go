@@ -14,6 +14,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"net"
 	"net/http"
@@ -25,7 +26,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/brambrist/ucs/internal/appconfig"
 	"github.com/brambrist/ucs/internal/buildinfo"
+	"github.com/brambrist/ucs/internal/httpclient"
+	"github.com/brambrist/ucs/internal/storagecli"
 	"github.com/brambrist/ucs/source"
 )
 
@@ -40,12 +44,14 @@ const (
 const maxErrorDetailBytes = 200
 
 const usage = `Usage:
+  ucsctl schema apply|check [flags]
   ucsctl upload FILE (--create | --if-match '"r12"')
   ucsctl download APP [--revision N] [--out FILE]
   ucsctl backup [--out FILE]
   ucsctl restore --from FILE
 
-Set UCS_ADMIN_URL and the operation credential: UCS_ADMIN_TOKEN,
+Schema commands use UCS_SCHEMA_MONGO_URI. For HTTP commands, set
+UCS_ADMIN_URL or --admin-url and the operation credential: UCS_ADMIN_TOKEN,
 UCS_BACKUP_TOKEN, or UCS_RESTORE_TOKEN.
 Upload reads stdin for FILE - and restore for --from -. Download and backup
 write to stdout unless --out selects a file.
@@ -88,6 +94,8 @@ func Run(ctx context.Context, args []string, getenv func(string) string, std Str
 	var err error
 
 	switch command.name {
+	case "schema":
+		err = storagecli.Run(ctx, args[1:], getenv, command.logger(), flag.NewFlagSet("schema", flag.ContinueOnError), command.flags(), command.parse, false)
 	case "upload":
 		err = command.upload(ctx, args[1:])
 	case "download":
@@ -114,7 +122,12 @@ type command struct {
 
 // flags creates the command's flag set, with its output routed by parse.
 func (c *command) flags() *flag.FlagSet {
-	return flag.NewFlagSet(c.name, flag.ContinueOnError)
+	flags := flag.NewFlagSet(c.name, flag.ContinueOnError)
+	appconfig.ConfigFlag(flags)
+	flags.String("admin-url", "", "administrative endpoint (default UCS_ADMIN_URL)")
+	flags.Bool("admin-tls-skip-verify", false, "skip administrative HTTPS certificate verification for tests")
+
+	return flags
 }
 
 // parse parses args with flags and routes what the flag package prints: help,
@@ -186,6 +199,25 @@ func validApplication(name string) bool {
 	return name != "" && name != "." && name != ".." && !strings.Contains(name, "/")
 }
 
+func (c *command) logger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(c.streams.Stderr, nil))
+}
+
+func (c *command) resolve(flags *flag.FlagSet, credential string) error {
+	shared := flag.NewFlagSet("schema", flag.ContinueOnError)
+	storagecli.RegisterFlags(shared)
+
+	opts, err := appconfig.Resolve(flags, shared, "ucsctl.yaml")
+	if err != nil {
+		return err
+	}
+
+	opts.Credentials(c.getenv, "UCS_ADMIN_URL", credential)
+	opts.Log(c.logger(), c.name)
+
+	return nil
+}
+
 func (c *command) upload(ctx context.Context, args []string) error {
 	flags := c.flags()
 	create := flags.Bool("create", false, "create a missing application")
@@ -193,6 +225,10 @@ func (c *command) upload(ctx context.Context, args []string) error {
 
 	path, err := c.parseOperand(flags, args)
 	if err != nil {
+		return err
+	}
+
+	if err := c.resolve(flags, "UCS_ADMIN_TOKEN"); err != nil {
 		return err
 	}
 
@@ -214,7 +250,7 @@ func (c *command) upload(ctx context.Context, args []string) error {
 		return fmt.Errorf("upload requires valid UCS source YAML: %w", err)
 	}
 
-	client, err := newAdminClient(c.getenv, "UCS_ADMIN_TOKEN", requestTimeout)
+	client, err := c.newAdminClient(flags, "UCS_ADMIN_TOKEN", requestTimeout)
 	if err != nil {
 		return err
 	}
@@ -262,6 +298,10 @@ func (c *command) download(ctx context.Context, args []string) error {
 		return err
 	}
 
+	if err := c.resolve(flags, "UCS_ADMIN_TOKEN"); err != nil {
+		return err
+	}
+
 	if !validApplication(application) || *output == "" {
 		return errors.New("download requires a valid application and output")
 	}
@@ -270,7 +310,7 @@ func (c *command) download(ctx context.Context, args []string) error {
 		return errors.New("--revision must be positive")
 	}
 
-	client, err := newAdminClient(c.getenv, "UCS_ADMIN_TOKEN", requestTimeout)
+	client, err := c.newAdminClient(flags, "UCS_ADMIN_TOKEN", requestTimeout)
 	if err != nil {
 		return err
 	}
@@ -362,25 +402,36 @@ type adminRequest struct {
 	body               []byte
 }
 
-func newAdminClient(getenv func(string) string, tokenEnv string, timeout time.Duration) (*adminClient, error) {
-	base, err := url.Parse(getenv("UCS_ADMIN_URL"))
+func (c *command) newAdminClient(flags *flag.FlagSet, tokenEnv string, timeout time.Duration) (*adminClient, error) {
+	address := flags.Lookup("admin-url").Value.String()
+	if address == "" {
+		address = c.getenv("UCS_ADMIN_URL")
+	}
+
+	base, err := url.Parse(address)
 	if err != nil || base.Hostname() == "" || base.User != nil || base.ForceQuery ||
 		base.RawQuery != "" || base.Fragment != "" ||
 		(base.Scheme != "https" && (base.Scheme != "http" || !net.ParseIP(base.Hostname()).IsLoopback())) {
 		return nil, errors.New("UCS_ADMIN_URL must be an HTTPS or numeric loopback HTTP URL")
 	}
 
-	token := getenv(tokenEnv)
+	token := c.getenv(tokenEnv)
 	if token == "" || strings.ContainsAny(token, " \t\r\n") {
 		return nil, fmt.Errorf("set %s to the operator bearer credential", tokenEnv)
 	}
 
-	return &adminClient{base: base, token: token, http: &http.Client{
-		Timeout: timeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}}, nil
+	skipTLS := flags.Lookup("admin-tls-skip-verify").Value.String() == "true"
+
+	client, err := httpclient.New(timeout, skipTLS)
+	if err != nil {
+		return nil, fmt.Errorf("administrative client: %w", err)
+	}
+
+	if skipTLS {
+		c.logger().Warn("administrative HTTPS certificate verification disabled")
+	}
+
+	return &adminClient{base: base, token: token, http: client}, nil
 }
 
 // resource returns the URL of the named namespace-wide resource, backup or restore.

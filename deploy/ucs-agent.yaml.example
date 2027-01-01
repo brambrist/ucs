@@ -1,0 +1,9 @@
+upstream: https://ucs.example.org
+application: checkout
+zone: dc1
+host: worker-01
+output: /run/checkout/config.yaml
+read-timeout: 2s
+read-attempt-timeout: 600ms
+read-max-attempts: 3
+upstream-tls-skip-verify: false

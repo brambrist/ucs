@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -16,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/brambrist/ucs"
+	"github.com/brambrist/ucs/internal/httpclient"
 )
 
 // ErrMissing indicates the upstream reported that the application is absent.
@@ -57,6 +59,19 @@ type Reader struct {
 // means the default read policy; any other policy that ucs.ReadPolicy.Normalized
 // rejects makes New return an error wrapping ucs.ErrInvalidReadPolicy.
 func New(upstream, token string, policy ucs.ReadPolicy) (*Reader, error) {
+	return NewWithOptions(upstream, token, policy, Options{})
+}
+
+// Options controls the upstream transport and its diagnostics.
+type Options struct {
+	// SkipTLSVerify disables certificate verification for test environments.
+	SkipTLSVerify bool
+	// Logger receives TLS warnings. A nil logger uses slog.Default.
+	Logger *slog.Logger
+}
+
+// NewWithOptions validates the same inputs as New and applies per-client options.
+func NewWithOptions(upstream, token string, policy ucs.ReadPolicy, opts Options) (*Reader, error) {
 	address, err := url.Parse(upstream)
 	if err != nil || address.Hostname() == "" || address.User != nil || address.RawQuery != "" || address.Fragment != "" ||
 		(address.Scheme != "https" && (address.Scheme != "http" || !net.ParseIP(address.Hostname()).IsLoopback())) {
@@ -72,9 +87,21 @@ func New(upstream, token string, policy ucs.ReadPolicy) (*Reader, error) {
 		return nil, fmt.Errorf("remote reader: %w", err)
 	}
 
-	return &Reader{upstream: *address, token: token, policy: policy, client: &http.Client{
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}, nil
+	client, err := httpclient.New(0, opts.SkipTLSVerify)
+	if err != nil {
+		return nil, fmt.Errorf("upstream client: %w", err)
+	}
+
+	if opts.SkipTLSVerify {
+		logger := opts.Logger
+		if logger == nil {
+			logger = slog.Default()
+		}
+
+		logger.Warn("upstream TLS certificate verification disabled")
+	}
+
+	return &Reader{upstream: *address, token: token, policy: policy, client: client}, nil
 }
 
 // Resolve returns the snapshot for s, retrying transient upstream failures

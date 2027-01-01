@@ -14,8 +14,8 @@
 //   - config_fragments, the materialized current values: one document per
 //     application, scope and parameter, with the revision that last wrote it.
 //   - config_scopes, the scope tree, shared by every application.
-//   - namespace, which holds the publication lock and the schema_version
-//     marker that MigrateLegacyReport writes.
+//   - namespace, which holds the publication lock, the schema marker that
+//     ApplySchema writes and the schema_version marker from MigrateLegacyReport.
 //
 // A fragment or a scope that is no longer used is not removed. It keeps its
 // place and is marked is_deleted true, so scope ids and stored history stay
@@ -84,7 +84,7 @@ func New(db *mongo.Database) *Adapter {
 }
 
 // Setup creates the collections and the indexes the adapter needs. It is
-// idempotent, so it can run at every start: a collection that already exists is
+// idempotent: a collection that already exists is
 // left as it is. It needs privileges to create collections and indexes, which
 // a read-only client does not have. Setup returns the first error MongoDB
 // reports other than a collection that already exists.

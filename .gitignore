@@ -21,3 +21,14 @@ __pycache__/
 /.vale/styles/*
 !/.vale/styles/config/
 .lycheecache
+
+# Local UCS settings
+ucsd.yaml
+.ucsd.yaml
+ucsctl.yaml
+.ucsctl.yaml
+ucs-agent.yaml
+.ucs-agent.yaml
+/ucsd.local.yaml
+/ucs-agent.local.yaml
+/ucsctl.local.yaml

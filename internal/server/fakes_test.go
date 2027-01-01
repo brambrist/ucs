@@ -13,6 +13,8 @@ import (
 // fakeBackend is a storageBackend that holds no MongoDB: every call is
 // recorded or fails on demand.
 type fakeBackend struct {
+	checks        int
+	checkErr      error
 	setups        int
 	setup         func(context.Context) error
 	exported      store.ArchiveSnapshot
@@ -26,7 +28,9 @@ func (b *fakeBackend) WithinTransaction(context.Context, func(store.Transaction)
 	return errors.New("the fake backend runs no transaction")
 }
 
-func (b *fakeBackend) Setup(ctx context.Context) error {
+func (b *fakeBackend) CheckSchema(context.Context) error { b.checks++; return b.checkErr }
+
+func (b *fakeBackend) ApplySchema(ctx context.Context) error {
 	b.setups++
 	if b.setup != nil {
 		return b.setup(ctx)

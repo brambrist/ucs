@@ -18,7 +18,8 @@ import (
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/mongo"
-	"go.mongodb.org/mongo-driver/v2/mongo/options"
+
+	"github.com/brambrist/ucs/internal/storagecli"
 
 	"github.com/brambrist/ucs"
 	"github.com/brambrist/ucs/embedded"
@@ -128,8 +129,10 @@ func parseFlags(flags *flag.FlagSet, args []string, stdout, stderr io.Writer) er
 
 func runServer(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, logger *slog.Logger) error {
 	return startServer(ctx, args, getenv, stdout, stderr, logger, serverDeps{
-		connect: func(uri, database string) (storageBackend, error) { return connectStorage(uri, database) },
-		warm:    warmReader,
+		connect: func(uri string, flags *storagecli.MongoFlags) (storageBackend, error) {
+			return connectStorage(uri, flags)
+		},
+		warm: warmReader,
 	})
 }
 
@@ -139,7 +142,8 @@ func runServer(ctx context.Context, args []string, getenv func(string) string, s
 type storageBackend interface {
 	store.Transactions
 	admin.ArchiveStore
-	Setup(ctx context.Context) error
+	ApplySchema(ctx context.Context) error
+	CheckSchema(ctx context.Context) error
 	Database() *mongo.Database
 	Disconnect(ctx context.Context) error
 }
@@ -162,7 +166,7 @@ var (
 // replica set.
 type serverDeps struct {
 	// connect opens the client and binds the storage to the database.
-	connect func(uri, database string) (storageBackend, error)
+	connect func(uri string, flags *storagecli.MongoFlags) (storageBackend, error)
 	// warm opens the read cache over the database and warms it before returning.
 	warm func(ctx context.Context, db *mongo.Database, opts embedded.Options) (serverReader, error)
 }
@@ -176,16 +180,23 @@ func startServer(ctx context.Context, args []string, getenv func(string) string,
 		return err
 	}
 
-	storage, err := deps.connect(config.uri, config.database)
+	config.options.Log(logger, "server")
+	config.mongo.WarnTLS(logger)
+
+	storage, err := deps.connect(config.uri, config.mongo)
 	if err != nil {
 		return fmt.Errorf("initialize MongoDB client: %w", err)
 	}
 	defer disconnect(storage, logger)
 
-	if config.writes() {
-		if err := setupStorage(ctx, storage); err != nil {
+	if config.schemaURI != "" {
+		if err := setupStorage(ctx, config, deps, logger); err != nil {
 			return err
 		}
+	}
+
+	if err := checkStartup(ctx, storage, config.forceSchema, logger); err != nil {
+		return err
 	}
 
 	reader, err := deps.warm(ctx, storage.Database(), embedded.Options{Policy: config.policy, Logger: logger})
@@ -204,15 +215,13 @@ func startServer(ctx context.Context, args []string, getenv func(string) string,
 
 // connectStorage opens the MongoDB client, without contacting it, and binds
 // the storage adapter to the database.
-func connectStorage(uri, database string) (*mongoBackend, error) {
-	client, err := mongo.Connect(options.Client().ApplyURI(uri).SetRetryReads(false))
+func connectStorage(uri string, flags *storagecli.MongoFlags) (*mongoBackend, error) {
+	db, err := flags.Connect(uri)
 	if err != nil {
 		return nil, err
 	}
 
-	db := client.Database(database)
-
-	return &mongoBackend{client: client, db: db, Adapter: driver.New(db)}, nil
+	return &mongoBackend{client: db.Client(), db: db, Adapter: driver.New(db)}, nil
 }
 
 // mongoBackend is storageBackend over one MongoDB client.
@@ -231,15 +240,36 @@ func warmReader(ctx context.Context, db *mongo.Database, opts embedded.Options) 
 	return embedded.OpenServer(ctx, db, opts)
 }
 
-// setupStorage creates the collections and indexes the storage needs. It
-// needs privileges a read-only client does not have, so it runs only for a
-// server that writes.
-func setupStorage(ctx context.Context, storage storageBackend) error {
+// setupStorage uses a short-lived schema administrator client for explicit DDL.
+func setupStorage(ctx context.Context, config *serverConfig, deps serverDeps, logger *slog.Logger) error {
+	storage, err := deps.connect(config.schemaURI, config.mongo)
+	if err != nil {
+		return fmt.Errorf("connect schema administrator: %w", err)
+	}
+	defer disconnect(storage, logger)
+
 	setup, cancel := context.WithTimeout(ctx, setupTimeout)
 	defer cancel()
 
-	if err := storage.Setup(setup); err != nil {
+	if err := storage.ApplySchema(setup); err != nil {
 		return fmt.Errorf("initialize MongoDB storage: %w", err)
+	}
+
+	return nil
+}
+
+func checkStartup(ctx context.Context, storage storageBackend, force bool, logger *slog.Logger) error {
+	check, cancel := context.WithTimeout(ctx, setupTimeout)
+	defer cancel()
+
+	err := storage.CheckSchema(check)
+	if force && (errors.Is(err, store.ErrSchemaMissing) || errors.Is(err, driver.ErrSchemaMismatch)) {
+		logger.Warn("starting with --force-schema-override", "error", err)
+		return nil
+	}
+
+	if err != nil {
+		return fmt.Errorf("check MongoDB schema: %w", err)
 	}
 
 	return nil

@@ -27,7 +27,7 @@ func TestLive(t *testing.T) {
 	name := db.Name()
 
 	a := driver.New(db)
-	if err := a.Setup(ctx); err != nil {
+	if err := a.ApplySchema(ctx); err != nil {
 		t.Fatal(err)
 	}
 

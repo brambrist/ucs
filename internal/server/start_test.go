@@ -15,6 +15,9 @@ import (
 
 	"github.com/brambrist/ucs"
 	"github.com/brambrist/ucs/embedded"
+	"github.com/brambrist/ucs/internal/storagecli"
+	"github.com/brambrist/ucs/internal/store"
+	"github.com/brambrist/ucs/internal/store/driver"
 )
 
 // failingWarm returns a warm function that fails with err without opening anything.
@@ -47,9 +50,9 @@ func TestStartServerReportsStartupFailures(t *testing.T) {
 			name: "client", connectErr: errRefused, wantText: "initialize MongoDB client:", wantIs: errRefused,
 		},
 		{
-			name: "storage setup", args: []string{"--admin-application", "checkout", "--admin-actor", "ops"}, env: operated,
+			name: "storage setup", args: []string{"--admin-application", "checkout", "--admin-actor", "ops", "--storage-setup"}, env: with(operated, map[string]string{"UCS_SCHEMA_MONGO_URI": "mongodb://schema/"}),
 			backend:  &fakeBackend{setup: func(context.Context) error { return errDDL }},
-			wantText: "initialize MongoDB storage:", wantIs: errDDL, disconnects: 1,
+			wantText: "initialize MongoDB storage:", wantIs: errDDL, disconnects: 2,
 		},
 		{
 			name: "read cache", backend: &fakeBackend{}, warmErr: errWarm,
@@ -96,11 +99,15 @@ func TestStartServerLogsDisconnectFailure(t *testing.T) {
 
 	err := startServer(t.Context(), nil, fixedEnv(serverEnv()), io.Discard, io.Discard,
 		slog.New(slog.NewJSONHandler(logs, nil)), serverDeps{
-			connect: func(_, _ string) (storageBackend, error) { return backend, nil },
+			connect: func(_ string, _ *storagecli.MongoFlags) (storageBackend, error) { return backend, nil },
 			warm:    failingWarm(errRefused),
 		})
 	if !errors.Is(err, errRefused) {
 		t.Fatalf("startServer() = %v, want the warm failure", err)
+	}
+
+	if line := <-logs; !strings.Contains(line, "UCS startup") {
+		t.Fatalf("expected startup banner: %s", line)
 	}
 
 	select {
@@ -236,9 +243,9 @@ func TestStartServerServesUntilContextEnds(t *testing.T) {
 	go func() {
 		done <- startServer(ctx, []string{"--listen", "127.0.0.1:0"}, fixedEnv(env), io.Discard, io.Discard,
 			slog.New(slog.NewJSONHandler(lines, nil)), serverDeps{
-				connect: func(uri, database string) (storageBackend, error) {
-					if uri != env["UCS_MONGO_URI"] || database != "ucs" {
-						t.Errorf("connected to %s database %q", uri, database)
+				connect: func(uri string, flags *storagecli.MongoFlags) (storageBackend, error) {
+					if uri != env["UCS_MONGO_URI"] || flags.Database != "ucs" {
+						t.Errorf("connected to %s database %q", uri, flags.Database)
 					}
 
 					return backend, nil
@@ -287,5 +294,64 @@ func TestStartServerServesUntilContextEnds(t *testing.T) {
 
 	if reader.closes != 1 || backend.disconnects != 1 {
 		t.Fatalf("read cache closed %d time(s), client disconnected %d time(s); want once each", reader.closes, backend.disconnects)
+	}
+}
+
+func TestStartupSchema(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name     string
+		checkErr error
+		force    bool
+		want     error
+	}{
+		{"missing", store.ErrSchemaMissing, false, store.ErrSchemaMissing},
+		{"old", driver.ErrSchemaMismatch, false, driver.ErrSchemaMismatch},
+		{"override missing", store.ErrSchemaMissing, true, nil},
+		{"override old", driver.ErrSchemaMismatch, true, nil},
+		{"unavailable", context.DeadlineExceeded, true, context.DeadlineExceeded},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			backend := &fakeBackend{checkErr: test.checkErr}
+
+			err := checkStartup(t.Context(), backend, test.force, discardLogger())
+			if !errors.Is(err, test.want) || backend.checks != 1 || backend.setups != 0 {
+				t.Fatalf("schema check: %v, checks %d, setups %d", err, backend.checks, backend.setups)
+			}
+		})
+	}
+}
+
+func TestExplicitSchemaSetup(t *testing.T) {
+	t.Parallel()
+
+	env := serverEnv()
+	env["UCS_SCHEMA_MONGO_URI"] = "mongodb://schema/"
+
+	args := []string{"--storage-setup"}
+	if _, err := parseServerConfig(args, fixedEnv(env), io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "requires an admin") {
+		t.Fatalf("setup without operator: %v", err)
+	}
+
+	env["UCS_BACKUP_TOKEN"] = "backup"
+	data, admin := &fakeBackend{}, &fakeBackend{}
+	deps := serverDeps{
+		connect: func(uri string, _ *storagecli.MongoFlags) (storageBackend, error) {
+			switch uri {
+			case env["UCS_MONGO_URI"]:
+				return data, nil
+			case env["UCS_SCHEMA_MONGO_URI"]:
+				return admin, nil
+			default:
+				return nil, errors.New("unexpected URI")
+			}
+		},
+		warm: failingWarm(errRefused),
+	}
+
+	err := startServer(t.Context(), args, fixedEnv(env), io.Discard, io.Discard, discardLogger(), deps)
+	if !errors.Is(err, errRefused) || admin.setups != 1 || admin.disconnects != 1 || data.checks != 1 || data.setups != 0 || data.disconnects != 1 {
+		t.Fatalf("startup: %v, schema %+v, data %+v", err, admin, data)
 	}
 }

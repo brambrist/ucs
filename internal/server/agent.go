@@ -10,6 +10,7 @@ import (
 
 	"github.com/brambrist/ucs"
 	"github.com/brambrist/ucs/internal/agent"
+	"github.com/brambrist/ucs/internal/appconfig"
 	"github.com/brambrist/ucs/remote"
 )
 
@@ -19,6 +20,8 @@ const defaultListen = "127.0.0.1:8080"
 
 // agentConfig is the validated configuration of one agent run.
 type agentConfig struct {
+	options  appconfig.Options
+	skipTLS  bool
 	upstream string
 	token    string
 	policy   ucs.ReadPolicy
@@ -34,7 +37,9 @@ func runAgent(ctx context.Context, args []string, getenv func(string) string, st
 		return err
 	}
 
-	reader, err := remote.New(config.upstream, config.token, config.policy)
+	config.options.Log(logger, "agent")
+
+	reader, err := remote.NewWithOptions(config.upstream, config.token, config.policy, remote.Options{SkipTLSVerify: config.skipTLS, Logger: logger})
 	if err != nil {
 		return err
 	}
@@ -55,6 +60,8 @@ func parseAgentConfig(args []string, getenv func(string) string, stdout, stderr 
 	defaults := ucs.DefaultReadPolicy()
 	flags := newFlags("agent", "  ucsd agent [flags] --listen ADDRESS\n"+
 		"  ucsd agent [flags] --output FILE --application NAME [--dc DC] [--zone ZONE] [--host HOST]")
+	appconfig.ConfigFlag(flags)
+	flags.BoolVar(&config.skipTLS, "upstream-tls-skip-verify", false, "skip upstream certificate verification for tests")
 	flags.StringVar(&config.upstream, "upstream", "", "UCS read service URL")
 	flags.StringVar(&config.listen, "listen", "", "numeric loopback listen address (default "+defaultListen+")")
 	flags.StringVar(&config.output, "output", "", "managed YAML output path for file mode")
@@ -70,6 +77,14 @@ func parseAgentConfig(args []string, getenv func(string) string, stdout, stderr 
 		return nil, err
 	}
 
+	opts, err := appconfig.Resolve(flags, nil, "ucs-agent.yaml")
+	if err != nil {
+		return nil, err
+	}
+
+	opts.Credentials(getenv, "UCS_READ_TOKEN")
+
+	config.options = opts
 	if flags.NArg() != 0 || (config.listen != "" && config.output != "") {
 		return nil, errors.New("choose loopback or file mode")
 	}

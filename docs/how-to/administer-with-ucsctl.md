@@ -6,7 +6,7 @@ Every command runs from the repository root after `make build`, against a server
 
 ## Prerequisites
 
-`ucsctl` takes the server address and its credential from the environment:
+`ucsctl` reads its token from the environment. Use `--admin-url` or `admin-url` in `ucsctl.yaml` for the server address. The environment supplies the fallback:
 
 ```sh
 export UCS_ADMIN_URL='http://127.0.0.1:8080'
@@ -20,10 +20,10 @@ The URL must be `https://`, or `http://` on a numeric loopback address. A URL wi
 `ucsctl` keeps data and diagnostics apart, so that you can pipe a download:
 
 - Data goes to stdout: the YAML of a download, the bytes of a backup, usage, and the version.
-- Diagnostics go to stderr as plain text, one line, prefixed with `ucsctl:` and a space.
+- Startup settings and warnings go to stderr as plain text. The result or failure line starts with `ucsctl:`.
 - The exit code is `0` on success and `1` on every failure.
 
-A successful upload prints its result on stderr, not on stdout:
+A successful upload prints the following result on stderr after the startup diagnostics:
 
 ```console
 $ bin/ucsctl upload testdata/checkout.yaml --create
@@ -225,7 +225,7 @@ Every changed or removed value must be covered by a grant, including the values 
 
 ## Read the errors
 
-`ucsctl` reports every failure as one line. These are the ones you meet most often:
+`ucsctl` prints a final error line on failure. These are the ones you meet most often:
 
 | Message on stderr                                                          | Cause                                                                                                                     |
 | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |

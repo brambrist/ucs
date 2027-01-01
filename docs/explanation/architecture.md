@@ -18,7 +18,7 @@ flowchart LR
     app -->|in process| emb
 ```
 
-Two binaries carry the system. `ucsd` runs the read server, the agent, and the storage maintenance. `ucsctl` is the command-line client of the administration API. The administration API isn't a separate process: it's a set of routes that `ucsd server` registers when you give it the operator credentials.
+Two binaries carry the system. `ucsd` runs the read server, the agent, and the storage maintenance. `ucsctl` uses the administration API for source and archive commands. Its schema commands connect directly to MongoDB with the schema administrator account. The administration API isn't a separate process: it's a set of routes that `ucsd server` registers when you give it the operator credentials.
 
 ## Three delivery modes
 

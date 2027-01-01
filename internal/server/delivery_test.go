@@ -40,7 +40,7 @@ func TestDeliveryParity(t *testing.T) {
 	db := mongotest.Database(t, client, "ucs_delivery")
 
 	adapter := driver.New(db)
-	if err := adapter.Setup(ctx); err != nil {
+	if err := adapter.ApplySchema(ctx); err != nil {
 		t.Fatal(err)
 	}
 
@@ -706,5 +706,34 @@ func testRemoteReadBudget(ctx context.Context, t *testing.T, db *mongo.Database)
 				}
 			}
 		})
+	}
+}
+
+func TestStorageCommands(t *testing.T) {
+	db := mongotest.Database(t, mongotest.Connect(t), "ucs_storage")
+	uri := os.Getenv("UCS_TEST_MONGO_URI")
+	env := map[string]string{"UCS_MONGO_URI": uri}
+
+	run := func(args ...string) error {
+		return Run(t.Context(), append([]string{"storage", "--database", db.Name()}, args...), fixedEnv(env), io.Discard, io.Discard, discardLogger())
+	}
+	if err := run("migrate"); err == nil {
+		t.Fatal("migration accepted missing schema URI")
+	}
+
+	if err := driver.New(db).CheckSchema(t.Context()); !errors.Is(err, store.ErrSchemaMissing) {
+		t.Fatalf("setup without schema URI: %v", err)
+	}
+
+	env["UCS_SCHEMA_MONGO_URI"] = uri
+
+	if err := run("migrate", "--config", "../../deploy/ucsd.yaml.example"); err != nil {
+		t.Fatal(err)
+	}
+
+	delete(env, "UCS_MONGO_URI")
+
+	if err := run("schema", "check"); err != nil {
+		t.Fatal(err)
 	}
 }

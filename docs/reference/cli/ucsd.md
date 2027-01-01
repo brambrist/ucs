@@ -26,37 +26,49 @@ Usage of ucsd server:
   ucsd server [flags]
 Flags:
   -admin-actor string
-    	source administrator identity recorded in revisions
+        source administrator identity recorded in revisions
   -admin-application string
-    	application the source administrator can access
+        application the source administrator can access
   -admin-override-grants string
-    	JSON file of exact override grants for the configured operator
+        JSON file of exact override grants for the configured operator
   -application string
-    	application allowed by UCS_READ_TOKEN
+        application allowed by UCS_READ_TOKEN
+  -config string
+        YAML startup options file
   -database string
-    	MongoDB database (default "ucs")
+        MongoDB database (default "ucs")
   -dc string
-    	data center allowed by UCS_READ_TOKEN
+        data center allowed by UCS_READ_TOKEN
+  -force-schema-override
+        allow a missing or mismatched storage schema with a warning
   -host string
-    	host allowed by UCS_READ_TOKEN
+        host allowed by UCS_READ_TOKEN
   -listen string
-    	HTTP listen address (default "127.0.0.1:8080")
+        HTTP listen address (default "127.0.0.1:8080")
+  -mongo-max-pool-size uint
+        maximum MongoDB pool size (default 100)
+  -mongo-min-pool-size uint
+        minimum MongoDB pool size
+  -mongo-tls-skip-verify
+        skip MongoDB certificate verification for tests
   -read-attempt-timeout duration
-    	deadline per read attempt (default 600ms)
+        deadline per read attempt (default 600ms)
   -read-max-attempts int
-    	maximum attempts per read (default 3)
+        maximum attempts per read (default 3)
   -read-selectors string
-    	JSON file of exact selectors allowed by UCS_READ_TOKEN
+        JSON file of exact selectors allowed by UCS_READ_TOKEN
   -read-timeout duration
-    	total read deadline (default 2s)
+        total read deadline (default 2s)
   -retention int
-    	number of revisions retained per application on publication (default 20)
+        number of revisions retained per application on publication (default 20)
+  -storage-setup
+        apply the schema using UCS_SCHEMA_MONGO_URI before startup
   -tls-cert string
-    	TLS certificate file
+        TLS certificate file
   -tls-key string
-    	TLS key file
+        TLS key file
   -zone string
-    	zone allowed by UCS_READ_TOKEN
+        zone allowed by UCS_READ_TOKEN
 ```
 
 ## ucsd agent
@@ -68,25 +80,29 @@ Usage of ucsd agent:
   ucsd agent [flags] --output FILE --application NAME [--dc DC] [--zone ZONE] [--host HOST]
 Flags:
   -application string
-    	application for file mode
+        application for file mode
+  -config string
+        YAML startup options file
   -dc string
-    	data center for file mode
+        data center for file mode
   -host string
-    	host for file mode
+        host for file mode
   -listen string
-    	numeric loopback listen address (default 127.0.0.1:8080)
+        numeric loopback listen address (default 127.0.0.1:8080)
   -output string
-    	managed YAML output path for file mode
+        managed YAML output path for file mode
   -read-attempt-timeout duration
-    	deadline per read attempt (default 600ms)
+        deadline per read attempt (default 600ms)
   -read-max-attempts int
-    	maximum attempts per read (default 3)
+        maximum attempts per read (default 3)
   -read-timeout duration
-    	total read deadline (default 2s)
+        total read deadline (default 2s)
   -upstream string
-    	UCS read service URL
+        UCS read service URL
+  -upstream-tls-skip-verify
+        skip upstream certificate verification for tests
   -zone string
-    	zone for file mode
+        zone for file mode
 ```
 
 ## ucsd storage
@@ -94,11 +110,20 @@ Flags:
 ```text
 Usage of ucsd storage:
 
+  ucsd storage [flags] schema apply|check
   ucsd storage [flags] migrate
   ucsd storage [flags] delete-scope SCOPE_ID
 Flags:
+  -config string
+        YAML startup options file
   -database string
-    	MongoDB database (default "ucs")
+        MongoDB database (default "ucs")
+  -mongo-max-pool-size uint
+        maximum MongoDB pool size (default 100)
+  -mongo-min-pool-size uint
+        minimum MongoDB pool size
+  -mongo-tls-skip-verify
+        skip MongoDB certificate verification for tests
 ```
 
 ## ucsd storage migrate

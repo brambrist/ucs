@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Schema commands for `ucsctl` and `ucsd storage` use `UCS_SCHEMA_MONGO_URI` to provision version 2. The server checks the marker before warming the cache. Apply the schema before upgrading each database.
+- Server, agent and CLI commands read non-secret YAML settings, report their sources, and offer separate test-only TLS overrides.
+
 - Documentation site under `docs/`: MkDocs with the Material theme in strict mode, laid out by Diátaxis, with a quickstart, how-to guides, reference pages, explanations, architecture decision records, and an index of the specifications. `docs/README.md` is the guide for writing pages.
 - Documentation toolchain and gate: `make docs-install`, `make docs-format`, `make docs-check`, `make docs-build`, and `make docs-serve`. The gate runs markdownlint-cli2, prettier, Vale at error level, lychee offline on local links and anchors, Spectral on `api/openapi.yaml`, and the strict build.
 - OpenAPI contract `api/openapi.yaml` for the HTTP API, rendered on the REST reference page, with a Spectral ruleset.
@@ -39,7 +42,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - MongoDB transactions run their abort, session end, and cursor close on a context that outlives the request, so an expired request no longer holds the namespace lock. An unknown commit result is retried on the same session with jittered exponential backoff, from 20 ms up to 500 ms.
 - Archives read revision sources up to 16 MiB instead of a private 1 MiB cap, and `Encode` refuses an oversize revision up front with `archive.ErrSourceTooLarge` instead of producing a backup that can't be restored.
 - The warm-up scan reads the revisions and the fragments of all heads with one query per collection.
-- `make build` relinks every time, and `make verify` is read-only (`go mod tidy -diff`).
+- `make build` rebuilds when sources or build inputs change, and `make verify` is read-only (`go mod tidy -diff`).
 - `README.MD` is `README.md`, with `.editorconfig` and `.gitattributes` for a consistent tree across platforms.
 
 ### Fixed
