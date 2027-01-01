@@ -20,6 +20,10 @@ bin/ucsd --version
 
 `make build` writes `bin/ucsd` and `bin/ucsctl`. `make help` lists every target.
 
+## Work with a coding agent
+
+[AGENTS.md](AGENTS.md) at the repository root holds the instructions a coding agent needs: the commands, the layout, and the rules of this page in short form. Point the agent at it before it edits anything. The two files say the same thing; when a rule changes, change both.
+
 ## Run the checks
 
 Run the full local gate before you push:
